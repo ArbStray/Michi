@@ -823,3 +823,32 @@ describe('UserInputBanner question layout', () => {
     expect(document.querySelector('.ask-qa-question')?.textContent).toBe('Which should I do?');
   });
 });
+
+
+it('returns a sent question to its composer only while the question has focus', () => {
+  const view = render(<div className="terminal-pane"><div className="terminal-composer"><div role="textbox" contentEditable /></div>
+    <UserInputBanner userInput={req()} onSubmit={() => {}} onSkip={() => {}} />
+  </div>);
+  fireEvent.click(screen.getByRole('radio', { name: /Cookies/ }));
+  const send = screen.getByRole('button', { name: 'Send' }); send.focus(); fireEvent.click(send);
+  expect(document.activeElement).toBe(view.container.querySelector('[contenteditable]'));
+});
+
+
+it.each(['phone', 'elsewhere'])('does not pull focus after Send when focus belongs %s', (kind) => {
+  const oldWidth = window.innerWidth;
+  if (kind === 'phone') Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+  const view = render(<div className="terminal-pane"><div className="terminal-composer"><div role="textbox" contentEditable /></div>
+    <UserInputBanner userInput={req()} onSubmit={() => {}} onSkip={() => {}} />
+  </div>);
+  const outside = document.createElement('input'); document.body.append(outside);
+  try {
+    fireEvent.click(screen.getByRole('radio', { name: /Cookies/ }));
+    const send = screen.getByRole('button', { name: 'Send' });
+    const holder = kind === 'phone' ? send : outside; holder.focus(); fireEvent.click(send);
+    expect(document.activeElement).toBe(holder);
+  } finally {
+    view.unmount(); outside.remove();
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: oldWidth });
+  }
+});

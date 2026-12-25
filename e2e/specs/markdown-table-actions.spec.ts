@@ -8,10 +8,10 @@ const reply = [
   '两项检查完成后，把结果记录到发布说明里，方便下一位同事接手。',
 ].join('\n\n');
 
-async function openTable(page: Page) {
+async function openTable(page: Page, text = reply) {
   await page.addInitScript(() => localStorage.setItem('michi:v1:prefs', JSON.stringify({ terminalPalette: 'monokai', reduceMotion: true, onboardingCompletedAt: 1 })));
   await installMockApi(page, { streamEvents: [
-    { event: 'chunk', data: { text: reply } },
+    { event: 'chunk', data: { text } },
     { event: 'done', data: { stopReason: 'end_turn' } },
   ] });
   await bootWithWorkspace(page);
@@ -96,5 +96,34 @@ test.describe('on a phone', () => {
     await message.locator('.prose').screenshot({ path: info.outputPath('phone-open.png') });
     await actions.getByRole('button', { name: 'View table fullscreen' }).tap();
     await expect(page.getByRole('dialog', { name: 'Table fullscreen' })).toBeVisible();
+  });
+
+  test("gives every card one label column, its longest label's width, so the values line up", async ({ page }) => {
+    const message = await openTable(page);
+    const m = await message.locator('table[data-cards]').evaluate((table) => {
+      const cells = [...table.querySelectorAll('tbody td')];
+      // The label is the cell's ::before: the gap from the cell's start to its value.
+      const labels = cells.map((td) => td.querySelector('.michi-table-cell')!.getBoundingClientRect().left - td.getBoundingClientRect().left);
+      const widest = Math.max(...cells.map((td) => {
+        const probe = document.createElement('span');
+        probe.textContent = td.getAttribute('data-label');
+        probe.style.cssText = `position:absolute;white-space:nowrap;font:${getComputedStyle(td, '::before').font}`;
+        document.body.append(probe);
+        const width = probe.getBoundingClientRect().width;
+        probe.remove();
+        return width;
+      }));
+      return { starts: cells.map((td) => Math.round(td.querySelector('.michi-table-cell')!.getBoundingClientRect().left)), labels, widest, table: table.getBoundingClientRect().width };
+    });
+    expect(new Set(m.starts).size, JSON.stringify(m)).toBe(1);
+    // The label column is the widest label plus the 10px gap, never past 32% of the card.
+    expect(m.labels[0], JSON.stringify(m)).toBeLessThanOrEqual(Math.min(m.widest, m.table * 0.32) + 10 + 1);
+  });
+
+  test('a long heading without a space stays in its column', async ({ page }) => {
+    const message = await openTable(page, '| Key | authentication_configuration_identifier |\n| --- | --- |\n| a | The value keeps most of the row. |');
+    const label = await message.locator('table[data-cards] tbody td').last().evaluate((td) =>
+      (td.querySelector('.michi-table-cell')!.getBoundingClientRect().left - td.getBoundingClientRect().left) / td.closest('table')!.getBoundingClientRect().width);
+    expect(label).toBeLessThan(0.36);
   });
 });

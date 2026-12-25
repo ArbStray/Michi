@@ -65,7 +65,7 @@ vi.mock('../../state/skillCatalog', async () => ({
 vi.mock('../../state/prefs', async () => ({
   ...await vi.importActual<any>('../../state/prefs'),
   usePrefs: () => ({ prefs: { fontFamily: 'sans', showThoughts: false, terminalPalette: 'michi', terminalDensity: 'compact',
-    paneRules: true, focusDim: 0, quoteMaxLines: 2 } }),
+    focusDim: 0, quoteMaxLines: 2 } }),
 }));
 
 // The editor stub picks the skill row named `pickName` from the entries TPane gives the menu.

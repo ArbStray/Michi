@@ -33,6 +33,22 @@ describe('PaneCaption', () => {
     expect(screen.getByTestId('pane-caption-error')).toBeTruthy();
   });
 
+  it('marks only the title for the 14px semibold step: the caption and the marks beside it keep their size', () => {
+    render(<PaneCaption {...baseProps} backgroundWork={work({ subagents: 1, workflows: 0 })} />);
+    const caption = screen.getByLabelText('research-plan pane');
+    const titles = caption.querySelectorAll('.pane-caption__title');
+    expect(titles).toHaveLength(1);
+    expect(visibleText(titles[0])).toBe('research-plan');
+    // The title cannot wrap or push the badge out: it shrinks and clips first.
+    expect((titles[0] as HTMLElement).style.minWidth).toBe('0');
+    expect((titles[0] as HTMLElement).style.whiteSpace).toBe('nowrap');
+    expect((titles[0] as HTMLElement).style.fontSize).toBe('');
+    expect(caption.style.fontSize).toBe('var(--fs-lg)');
+    const badge = screen.getByTestId('pane-background-work-badge');
+    expect(badge.closest('.pane-caption__title')).toBeNull();
+    expect(badge.style.fontSize).toBe('var(--fs-xs)');
+  });
+
   it('starts a drag with the pane MIME type', () => {
     render(<PaneCaption {...baseProps} />);
     const root = screen.getByText('research-plan').parentElement!;

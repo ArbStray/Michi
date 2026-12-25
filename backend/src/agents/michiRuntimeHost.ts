@@ -165,9 +165,9 @@ export function createMichiRuntimeHost(): RuntimeHost {
     },
     // The process-wide session registry, the one Michi's routes and services read too.
     sessions: {
-      ensureAncestorChainLoaded: (chatId) => sessionRegistry.ensureAncestorChainLoaded(chatId),
+      ensureAncestorChainLoaded: (chatId, ownerUserId) => sessionRegistry.ensureAncestorChainLoaded(chatId, ownerUserId),
       getSession: (chatId) => sessionRegistry.getSession(chatId),
-      getAncestors: (chatId) => sessionRegistry.getAncestors(chatId),
+      getAncestors: (chatId, includeSelf, ownerUserId) => sessionRegistry.getAncestors(chatId, includeSelf, ownerUserId),
       // Spread: the adapters pass ownerUserId alone or with an owner, and the registry sees the same arguments.
       registerSession: (...args) => sessionRegistry.registerSession(...args),
       dropSession: (chatId) => sessionRegistry.dropSession(chatId),

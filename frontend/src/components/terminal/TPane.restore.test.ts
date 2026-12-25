@@ -27,9 +27,23 @@ describe('resolvePaneRestore', () => {
     expect(resolvePaneRestore(entry(), msgs)).toEqual({ kind: 'anchor', anchorId: 'm2', offset: -40 });
   });
 
+  it('keeps a block anchor while accepting older message-only cache entries', () => {
+    expect(resolvePaneRestore(entry({ block: { fromEnd: 2, top: -18 } }), msgs)).toEqual({
+      kind: 'anchor', anchorId: 'm2', offset: -40, block: { fromEnd: 2, top: -18 },
+    });
+  });
+
   it('a stale local timestamp does not override the saved reading position', () => {
     const got = resolvePaneRestore(entry(), [...msgs, { id: 'm4', createdAt: 1200 }]);
     expect(got).toEqual({ kind: 'anchor', anchorId: 'm2', offset: -40 });
+  });
+
+  it('a place on an older page opens on the first loaded message until that page is read', () => {
+    const saved = entry({ anchorId: 'older', block: { fromEnd: 2, top: -18 } });
+    expect(resolvePaneRestore(saved, msgs, true)).toMatchObject({
+      kind: 'anchor', anchorId: 'm1', past: { kind: 'anchor', anchorId: 'older', offset: -40, block: { fromEnd: 2, top: -18 } },
+    });
+    expect(resolvePaneRestore(entry(), msgs, true)).toEqual({ kind: 'anchor', anchorId: 'm2', offset: -40 });
   });
 
   it('a pane left at the bottom, or whose anchor is gone, opens at the bottom', () => {
@@ -94,6 +108,21 @@ describe('unreadBoundary', () => {
     const answer = { ...reply('a2'), createdAt: 3, blocks: [{ id: 'b', kind: 'answer', rawText: 'Working', startedAt: 4 }] } as ChatMessage;
     const messages = [{ ...user('u1'), createdAt: 1 }, { ...reply('a1'), createdAt: 2 }, { ...user('u2'), createdAt: 3 }, steered, answer];
     expect(unreadBoundary(node(messages), { viewedAt: 4.5, replies: 1 })).toEqual({ firstId: 'a2', pastPage: false });
+  });
+
+  it('puts a reply completed since the visit before a newer message boundary', () => {
+    const messages = [
+      { ...user('u1'), createdAt: 1 }, { ...reply('a1'), createdAt: 2 },
+      { ...user('u2'), createdAt: 3 }, { ...reply('a2'), createdAt: 4 },
+      { ...user('u3'), createdAt: 6 }, { ...reply('a3'), createdAt: 7 },
+    ];
+    expect(unreadBoundary(node(messages), { viewedAt: 5, replies: 2 })).toEqual({ firstId: 'a2', pastPage: false });
+    expect(unreadBoundary(node(messages), { viewedAt: 5, replies: 1 })).toEqual({ firstId: 'u3', pastPage: false });
+  });
+
+  it('continues loading older history when the counted boundary is before the loaded page', () => {
+    const partial = { ...node([{ ...user('u2'), createdAt: 3 }, { ...reply('a2'), createdAt: 6 }]), historyBefore: { seq: 3, id: 'u2' } };
+    expect(unreadBoundary(partial, { viewedAt: 5, replies: 2 })).toEqual({ firstId: 'u2', pastPage: true });
   });
 
   it('has no boundary while the wake prompt is all that is new', () => {

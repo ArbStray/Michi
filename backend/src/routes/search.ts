@@ -158,9 +158,19 @@ function workspaceScope(workspaceId: string | undefined, params: (string | numbe
   return ' AND n.workspace_id = ?';
 }
 
+/**
+ * The threads every search may show (`n` the node, `w` its workspace): not
+ * in Trash, alone or with their workspace, not purged, and not a page
+ * assistant, maintenance work or a digest. A workspace in Trash hides its
+ * threads whoever searches and whatever the scope (owner 2026-12-22).
+ * Scheduled-only runs are hidden too, unless the caller asks for them.
+ */
+function searchableThreadSql(opts: { includeScheduledRuns?: boolean } = {}): string {
+  return ` AND n.deleted_at IS NULL AND n.purged_at IS NULL AND w.deleted_at IS NULL AND w.purged_at IS NULL
+        AND n.page_id IS NULL AND n.maintenance_job_id IS NULL AND n.kind != 'digest'${opts.includeScheduledRuns ? '' : ' AND n.scheduled_only_job_id IS NULL'}`;
+}
+
 export interface KeywordSearchOptions {
-  /** Also leave out deleted workspaces (the Michi assistant's search across every workspace). */
-  excludeDeletedWorkspaces?: boolean;
   /**
    * Also leave out workspaces whose "Let AI navigate this workspace" is off
    * (settings.aiGlobalContext === false, as getAiGlobalContext reads it).
@@ -210,12 +220,9 @@ export function keywordSearch(query: string, workspaceId?: string, limit = 20, u
     sql += ' AND w.owner_user_id = ?';
     params.push(userId);
   }
-  if (opts.excludeDeletedWorkspaces) sql += ' AND w.deleted_at IS NULL';
   if (opts.excludeNavigationDisabled) sql += ` AND ${NAVIGATION_ALLOWED}`;
-  if (!opts.includeScheduledRuns) sql += ' AND n.scheduled_only_job_id IS NULL';
   if (opts.excludeTemporaryChats) sql += ` AND ${notTemporaryChatSql('n')}`;
-  sql += ' AND n.page_id IS NULL';
-  sql += ' AND n.deleted_at IS NULL AND n.page_id IS NULL AND n.maintenance_job_id IS NULL AND n.kind != \'digest\'';
+  sql += searchableThreadSql(opts);
   sql += substring ? ' ORDER BY m.created_at DESC LIMIT ?' : ' ORDER BY rank LIMIT ?';
   params.push(limit);
   if (!substring) return db.prepare(sql).all(...params) as unknown as SearchResult[];
@@ -318,8 +325,7 @@ function substringGroupedRows(
       FROM messages m
       JOIN nodes n ON m.node_id = n.id
       JOIN workspaces w ON n.workspace_id = w.id
-      WHERE ${substringClause('m.content', terms, params)}
-        AND n.deleted_at IS NULL AND n.page_id IS NULL AND n.maintenance_job_id IS NULL AND n.scheduled_only_job_id IS NULL AND n.kind != 'digest'
+      WHERE ${substringClause('m.content', terms, params)}${searchableThreadSql()}
   `;
   sql += workspaceScope(workspaceId, params);
   if (process.env.MICHI_CLOUD === '1' && userId) {
@@ -382,8 +388,7 @@ function ftsGroupedRows(
       JOIN messages x INDEXED BY idx_messages_node_role_created ON x.node_id = m.node_id AND x.rowid = m.rowid
       JOIN nodes n ON m.node_id = n.id
       JOIN workspaces w ON n.workspace_id = w.id
-      WHERE messages_fts MATCH ?
-        AND n.deleted_at IS NULL AND n.page_id IS NULL AND n.maintenance_job_id IS NULL AND n.scheduled_only_job_id IS NULL AND n.kind != 'digest'
+      WHERE messages_fts MATCH ?${searchableThreadSql()}
   `;
   const params: (string | number)[] = [ftsQuery];
   sql += workspaceScope(workspaceId, params);
@@ -531,9 +536,7 @@ function searchNodesByTitleFts(
     FROM nodes_fts
     JOIN nodes n ON nodes_fts.rowid = n.rowid
     JOIN workspaces w ON n.workspace_id = w.id
-    WHERE nodes_fts MATCH ?
-      AND n.deleted_at IS NULL AND n.page_id IS NULL AND n.maintenance_job_id IS NULL AND n.scheduled_only_job_id IS NULL AND n.kind != 'digest'
-      AND n.purged_at IS NULL AND w.purged_at IS NULL
+    WHERE nodes_fts MATCH ?${searchableThreadSql()}
       AND n.title IS NOT NULL AND TRIM(n.title) != ''
   `;
   const params: (string | number)[] = [ftsQuery];
@@ -611,10 +614,8 @@ function searchNodesByTitleLike(
            ) AS last_message_at
     FROM nodes n
     JOIN workspaces w ON n.workspace_id = w.id
-    WHERE n.deleted_at IS NULL AND n.page_id IS NULL AND n.maintenance_job_id IS NULL AND n.scheduled_only_job_id IS NULL AND n.kind != 'digest'
-      AND n.purged_at IS NULL AND w.purged_at IS NULL
+    WHERE ${likeClause}${searchableThreadSql()}
       AND n.title IS NOT NULL AND TRIM(n.title) != ''
-      AND ${likeClause}
   `;
   const params: (string | number)[] = [...likeParams];
 
@@ -703,7 +704,7 @@ function semanticSearch(query: string, workspaceId: string | undefined, limit: n
     sql += ' AND w.owner_user_id = ?';
     params.push(userId);
   }
-  sql += ' AND n.deleted_at IS NULL AND n.page_id IS NULL AND n.maintenance_job_id IS NULL AND n.scheduled_only_job_id IS NULL AND n.kind != \'digest\' ORDER BY rank LIMIT ?';
+  sql += `${searchableThreadSql()} ORDER BY rank LIMIT ?`;
   params.push(candidateLimit);
 
   const candidates = db.prepare(sql).all(...params) as unknown as RawSemanticResult[];

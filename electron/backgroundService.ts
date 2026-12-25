@@ -76,6 +76,12 @@ const PASSTHROUGH_ENV = [
   'KIRO_CLI_BIN',
 ];
 
+/**
+ * Node options of the backend in both modes. V8's new space grows to 2 x 32 MB
+ * while the backend starts and keeps it; a capped one leaves that memory out.
+ */
+export const BACKEND_NODE_ARGS = ['--max-semi-space-size=8'];
+
 export interface ServiceState {
   enabled: boolean;
   port: number;
@@ -187,7 +193,7 @@ export function buildServiceLaunchSpec(input: {
   return {
     label: input.label ?? SERVICE_LABEL,
     program: input.nodeExecPath,
-    args: [input.entry],
+    args: [...BACKEND_NODE_ARGS, input.entry],
     env,
     // Matches a Finder launch ("/"), which skips the boot-time warm session.
     workingDirectory: '/',

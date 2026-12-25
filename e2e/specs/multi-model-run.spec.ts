@@ -2,6 +2,7 @@ import { test, expect, type Page, type Route } from '@playwright/test';
 import type { MultiModelRunView, MultiModelThreadView, RunSummaryV1, WorkflowRunDtoV1 } from '../../shared/src';
 import { installMockApi } from '../fixtures/mockApi';
 import { openThreadFromSidebar } from '../fixtures/shell';
+import { approvalArmed } from '../fixtures/approvalArm';
 
 /**
  * A multi-model plan in the chat that proposed it, browser-side: the agent's
@@ -208,7 +209,7 @@ async function openChat(page: Page, opts: { runs?: RunSummaryV1[] } = {}) {
     if (path === '/agent-runs/subscribe') { await route.fulfill({ contentType: 'text/event-stream', body: ': keepalive\n\n' }); return true; }
     return false;
   };
-  await installMockApi(page, { workspaces: [workspace], custom, runs: opts.runs });
+  await installMockApi(page, { workspaces: [workspace], custom, runs: opts.runs, prefs: { workflowsNeedApproval: true } });
   await page.addInitScript(() => localStorage.setItem('michi:v1:prefs', JSON.stringify({ onboardingCompletedAt: 1, sidebarCollapsed: false })));
   await page.goto('/');
   await openThreadFromSidebar(page, 'Memory extraction timing');
@@ -250,6 +251,7 @@ test('the plan card starts the run and turns into progress; a branch approval is
   await expect(badge).toHaveAttribute('data-state', 'waiting');
   await expect(badge).toContainText('1 · Needs you');
   await page.screenshot({ path: info.outputPath('progress-card.png'), animations: 'disabled' });
+  await approvalArmed(page);
   await approval.getByRole('button', { name: 'Allow once' }).click();
   await expect.poll(() => answers).toEqual([{ approvalId: 't1:mm-x-t1-g0-s0-a1:7', optionId: 'allow_once' }]);
   await expect(approval).toHaveCount(0);

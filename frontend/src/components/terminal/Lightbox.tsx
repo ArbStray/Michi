@@ -480,7 +480,7 @@ export function Lightbox({ src, alt, filename, mimeType, size, caption, origin, 
         onClick={(event) => { event.stopPropagation(); onClose(); }}
         className="ui-overlay-close lightbox-close"
         style={{ position: 'absolute', top: 16, right: 16, zIndex: 'var(--z-raised)' }}
-      ><CloseIcon /></button>
+      ><CloseIcon size="lg" /></button>
       <img
         ref={imgRef}
         className="lightbox-image"

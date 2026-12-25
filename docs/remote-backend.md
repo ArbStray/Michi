@@ -344,10 +344,15 @@ Connecting by host needs Linux, Bash, Python 3, git, curl, tar and working
 noninteractive SSH. Host-key checks follow your `ssh_config`, and SSH runs in
 batch mode, so an unknown host fails instead of prompting: complete a first
 login or host-key prompt with `ssh` in Terminal. The desktop app opens a
-dedicated sign-in terminal when SSH authentication fails. On older Linux machines with `/opt/vsc-sysroot`, a private Node wrapper uses that
-existing loader and a preload to preserve Node subprocess startup. It does not
-replace system libraries or export a library path to agent CLIs. Without a
-compatible Node/sysroot, setup reports a compatibility error.
+dedicated sign-in terminal when SSH authentication fails. On older
+Linux machines with `/opt/vsc-sysroot`, a private Node wrapper uses that
+existing loader and a preload to preserve Node subprocess startup. That sysroot
+has glibc 2.28, whose locks can leave the backend hung, so setup and every
+update then download Amazon Linux 2023's glibc 2.34 (about 3 MB, checked by
+SHA-256) into Michi's own Node folder and point the wrapper at it. If that
+download fails, Node stays on the sysroot and the setup log says so. Neither
+step replaces system libraries or exports a library path to agent CLIs. Without
+a compatible Node/sysroot, setup reports a compatibility error.
 
 This flow starts the backend in the launcher's detached background mode. It
 does not install a systemd service, discover hosts, install agent runtimes or
@@ -567,7 +572,11 @@ again if the change is intended).
 `send_to_thread` works across machines too. A message to a thread there (a
 `remote:…` thread) goes straight in. A message to a workspace there (a
 `remote:…` workspace) asks to start a new thread with the text as its first
-message, and nothing starts until the user on that machine answers. Its card
+message. New requests start immediately by default. On the target machine,
+**Settings › Machines › Ask before other machines start tasks** makes new
+chats, Agent Runs and scheduled jobs wait for approval. This setting stays on
+that machine and is not synced. Turning it off affects new requests; existing
+approval cards still need an answer. When enabled, its card
 shows the asking machine and time, **Start a thread in <workspace>**, a
 **From** line, the first message, the runtime and permission mode, and
 **Deny** and **Allow once**; the same request is a Needs you item on that
@@ -578,11 +587,11 @@ then or later, and the agent is told at once. The asking chat's tool row reads
 **Handed to <machine> · New thread in <workspace>**, or names the thread.
 
 `spawn_agent` and `create_scheduled_job` with a `remote:…` workspace ask the
-same way: the card reads **Start an Agent Run in <workspace>** (the task, and
+same way when approval is enabled: the card reads **Start an Agent Run in <workspace>** (the task, and
 how it will run, such as **Writes in its own worktree · Kiro**) or **Create a
 scheduled job in <workspace>** (when it runs, then the prompt). The machine
 that runs it decides runtime, model and permissions from its own workspace
-and delegation policy; the asking machine sends none. On **Allow once** the
+and delegation policy; the asking machine sends none. Immediately, or on **Allow once** when approval is enabled, the
 Run starts under a turn Michi writes in a new thread of that workspace, so it
 shows in that thread's Subagents row and in Background work there. When the
 Run ends, one reply comes back with its outcome (**Done**, **Failed**,

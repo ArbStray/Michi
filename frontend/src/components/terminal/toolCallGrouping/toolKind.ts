@@ -2,6 +2,7 @@ import type { ToolCallState } from '../../../state/chatTypes';
 import { michiToolName, michiToolPhrase } from '../michiToolCopy';
 import { subagentToolInfo } from './subagentTools';
 import { parseDetailObject, toolCommand } from './toolInput';
+import { memoByTool } from './toolMemo';
 
 export type BucketKey = 'read' | 'edit' | 'write' | 'bash' | 'grep' | 'glob' | 'unknown';
 
@@ -51,7 +52,7 @@ function listsPaths(tool: ToolCallState): boolean {
  * are read through upgradeStoredToolCall). A shell line is a shell line
  * whatever kind it came with; Michi's and MCP tools are tools.
  */
-export function toolKind(tool: ToolCallState): PhraseKind {
+export const toolKind = memoByTool((tool: ToolCallState): PhraseKind => {
   if (subagentToolInfo(tool)) return 'subagent';
   if (knownToolName(tool) || MCP_TITLE.test(tool.title)) return 'unknown';
   const kind = tool.kind;
@@ -64,14 +65,14 @@ export function toolKind(tool: ToolCallState): PhraseKind {
     case 'search': return listsPaths(tool) ? 'glob' : 'grep';
     default: return 'unknown';
   }
-}
+});
 
 /** A Michi tool call's own copy (michiToolCopy): verb, object, and `generic` when its input named nothing. */
 /** Kiro's task list tool: its title changes with each call ("Completing #1"), its input does not. */
-export function isTaskListCall(tool: ToolCallState): boolean {
+export const isTaskListCall = memoByTool((tool: ToolCallState): boolean => {
   const input = parseDetailObject(tool.inputJson);
   return !!input && ('completed_task_ids' in input || 'task_list_description' in input || (input.command === 'add' && Array.isArray(input.tasks)));
-}
+});
 
 /** A tool Michi has copy for that a runtime reports under another name: Kiro's task list, web fetch and docs lookup. */
 function knownToolName(tool: ToolCallState): string | undefined {
@@ -84,10 +85,10 @@ function knownToolName(tool: ToolCallState): string | undefined {
   return undefined;
 }
 
-export function michiCopy(tool: ToolCallState) {
+export const michiCopy = memoByTool((tool: ToolCallState) => {
   const name = knownToolName(tool);
   return name ? michiToolPhrase(name, parseDetailObject(tool.inputJson) ?? parseDetailObject(tool.detail), tool.output) : undefined;
-}
+});
 
 /** A Michi call that hands work to another machine ("Handed to devbox · …"). */
 export function handsToAnotherMachine(tool: ToolCallState): boolean {

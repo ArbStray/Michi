@@ -15,6 +15,7 @@ import {
   deleteDelegationPolicy,
   discardDelegationDraft,
   effectiveDelegationPolicyForChat,
+  effectiveDelegationPolicyForWorkspace,
   proposeDelegationPolicy,
   readDelegationDraft,
   readDelegationPolicy,
@@ -31,6 +32,8 @@ const BODY: DelegationPolicyBodyV1 = {
   profiles: { 'codex-quick': { runtimeId: 'codex', modelId: 'openai.gpt-6.1-sol', reasoning: 'xhigh', serviceTier: 'ultrafast' } },
   rules: [{ taskClass: 'simple_research', profile: 'codex-quick', access: 'read' }],
 };
+const CHANGE = { upsert: { ...BODY.rules[0], profile: BODY.profiles['codex-quick'] } };
+const DRAFT_BODY = { ...BODY, nativeSubagents: 'prompt', profiles: { 'codex-openai-gpt-6-1-sol': BODY.profiles['codex-quick'] }, rules: [{ ...BODY.rules[0], profile: 'codex-openai-gpt-6-1-sol' }] };
 const withGuidance = (guidance: string): DelegationPolicyBodyV1 => ({ ...BODY, guidance });
 
 function seed(): void {
@@ -83,6 +86,22 @@ describe('delegation policy storage', () => {
     });
   });
 
+  test('a new conversation follows its workspace then user policy, ignoring chat overrides and respecting disabled scopes', () => {
+    assert.equal(effectiveDelegationPolicyForWorkspace(LOCAL, 'ws-a'), null);
+    assert.equal(writeDelegationPolicy(LOCAL, { scope: 'user' }, withGuidance('user'), null).ok, true);
+    assert.equal(effectiveDelegationPolicyForWorkspace(LOCAL, 'ws-a')?.guidance, 'user');
+    assert.equal(effectiveDelegationPolicyForWorkspace(LOCAL, 'missing'), null);
+    assert.equal(effectiveDelegationPolicyForWorkspace(LOCAL, ensureAssistant().workspaceId), null);
+    assert.equal(writeDelegationPolicy(LOCAL, { scope: 'workspace', workspaceId: 'ws-a' }, withGuidance('workspace'), null).ok, true);
+    assert.equal(writeDelegationPolicy(LOCAL, { scope: 'chat', nodeId: 'n-a1' }, withGuidance('chat'), null).ok, true);
+    assert.equal(effectiveDelegationPolicyForWorkspace(LOCAL, 'ws-a')?.guidance, 'workspace');
+    assert.equal(effectiveDelegationPolicyForWorkspace(LOCAL, 'ws-b')?.guidance, 'user');
+    assert.equal(writeDelegationPolicy(LOCAL, { scope: 'workspace', workspaceId: 'ws-a' }, { ...BODY, enabled: false }, 1).ok, true);
+    assert.equal(effectiveDelegationPolicyForWorkspace(LOCAL, 'ws-a'), null);
+    assert.equal(writeDelegationPolicy(LOCAL, { scope: 'user' }, { ...BODY, enabled: false }, 1).ok, true);
+    assert.equal(effectiveDelegationPolicyForWorkspace(LOCAL, 'ws-b'), null);
+  });
+
   test('a policy turned off keeps its routes and applies as none, even over its workspace\'s', () => {
     assert.equal(writeDelegationPolicy(LOCAL, { scope: 'workspace', workspaceId: 'ws-a' }, withGuidance('workspace'), null, 11).ok, true);
     assert.equal(writeDelegationPolicy(LOCAL, { scope: 'chat', nodeId: 'n-a1' }, { ...withGuidance('chat'), enabled: false }, null, 12).ok, true);
@@ -97,7 +116,7 @@ describe('delegation policy storage', () => {
     assert.equal(writeDelegationPolicy(LOCAL, { scope: 'user' }, BODY, null).ok, true);
     assert.equal(effectiveDelegationPolicyForChat(LOCAL, ensureAssistant().nodeId), null);
     assert.equal(effectiveDelegationPolicyForChat(LOCAL, 'n-a1')?.scope, 'user');
-    const proposed = proposeDelegationPolicy(LOCAL, ensureAssistant().nodeId, 'user', BODY);
+    const proposed = proposeDelegationPolicy(LOCAL, ensureAssistant().nodeId, 'user', CHANGE);
     assert.equal(proposed.ok === false && proposed.code, 'assistant_chat');
   });
 
@@ -124,13 +143,15 @@ describe('delegation policy storage', () => {
     assert.equal(readDelegationPolicy('user-d', { scope: 'user' }), null);
     assert.equal(effectiveDelegationPolicyForChat('user-d', 'n-cloud'), null);
     assert.equal(effectiveDelegationPolicyForChat('user-c', 'n-cloud')?.scope, 'chat');
+    assert.equal(effectiveDelegationPolicyForWorkspace('user-d', 'ws-cloud'), null);
+    assert.equal(effectiveDelegationPolicyForWorkspace('user-c', 'ws-cloud')?.guidance, 'c');
   });
 
   test('a proposal stores a draft and no policy; only the confirm applies it', () => {
-    const proposed = proposeDelegationPolicy(LOCAL, 'n-a1', 'workspace', BODY, 20);
+    const proposed = proposeDelegationPolicy(LOCAL, 'n-a1', 'workspace', CHANGE, 20);
     assert.ok(proposed.ok);
     assert.deepEqual({ ...proposed.result, draftId: 'x' }, {
-      version: 1, status: 'delegation_policy_proposed', draftId: 'x', scope: 'workspace', scopeId: 'ws-a', policy: BODY, current: null,
+      version: 1, status: 'delegation_policy_proposed', draftId: 'x', scope: 'workspace', scopeId: 'ws-a', policy: DRAFT_BODY, current: null, inherited: null, hiddenRules: [],
     });
     assert.equal(readDelegationPolicy(LOCAL, { scope: 'workspace', workspaceId: 'ws-a' }), null);
     assert.equal(effectiveDelegationPolicyForChat(LOCAL, 'n-a1'), null);
@@ -142,9 +163,69 @@ describe('delegation policy storage', () => {
     assert.equal(again.ok === false && again.code, 'draft_not_pending');
   });
 
+  test('one-rule patches preserve the target body and reuse identical inline profiles', () => {
+    const body = { ...BODY, enabled: false, guidance: 'keep', limits: { maxAttempts: 2 },
+      profiles: { ...BODY.profiles, unused: { runtimeId: 'claude' } },
+      rules: [...BODY.rules, { taskClass: 'design', profile: 'codex-quick', access: 'read' as const }] };
+    assert.ok(writeDelegationPolicy(LOCAL, { scope: 'user' }, body, null).ok);
+    const patched = proposeDelegationPolicy(LOCAL, 'n-a1', 'user', { upsert: { ...BODY.rules[0], profile: BODY.profiles['codex-quick'], access: 'folder' } });
+    assert.ok(patched.ok);
+    assert.deepEqual(patched.result.policy, { ...body, rules: [{ ...BODY.rules[0], access: 'folder' }, body.rules[1]] });
+    const removed = proposeDelegationPolicy(LOCAL, 'n-a1', 'user', { remove: 'design' });
+    assert.ok(removed.ok);
+    assert.deepEqual(removed.result.policy, { ...body, rules: [BODY.rules[0]] });
+  });
+
+  test('patches add unique profiles and rules, refuse removing the last, and reject non-rule changes', () => {
+    assert.ok(writeDelegationPolicy(LOCAL, { scope: 'user' }, BODY, null).ok);
+    const added = proposeDelegationPolicy(LOCAL, 'n-a1', 'user', { upsert: { taskClass: 'review', profile: { runtimeId: 'codex', modelId: 'new/model' }, access: 'read' } });
+    assert.ok(added.ok);
+    assert.equal(added.result.policy.rules[1].profile, 'codex-new-model');
+    assert.deepEqual(added.result.policy.profiles['codex-new-model'], { runtimeId: 'codex', modelId: 'new/model' });
+    assert.deepEqual(added.result.policy.rules[0], BODY.rules[0]);
+    const existing = proposeDelegationPolicy(LOCAL, 'n-a1', 'user', { upsert: { ...BODY.rules[0], profile: 'codex-quick', access: 'folder' } });
+    assert.ok(existing.ok);
+    assert.equal(existing.result.policy.rules[0].access, 'folder');
+    assert.deepEqual(existing.result.policy.profiles, BODY.profiles);
+    assert.ok(writeDelegationPolicy(LOCAL, { scope: 'user' }, { ...BODY,
+      profiles: { ...BODY.profiles, 'codex-new-model': { runtimeId: 'claude', modelId: 'different' } } }, 1).ok);
+    const collision = proposeDelegationPolicy(LOCAL, 'n-a1', 'user', { upsert: { taskClass: 'review', profile: { runtimeId: 'codex', modelId: 'new/model' }, access: 'read' } });
+    assert.ok(collision.ok);
+    assert.equal(collision.result.policy.rules[1].profile, 'codex-new-model-2');
+    const last = proposeDelegationPolicy(LOCAL, 'n-a1', 'user', { remove: 'simple_research' });
+    assert.ok(!last.ok && last.code === 'invalid_policy');
+    assert.match(last.problems[0].fix, /Settings › Delegation/);
+    for (const change of [{ ...CHANGE, remove: 'simple_research' }, { ...CHANGE, limits: {} }, { upsert: { ...CHANGE.upsert, profile: { runtimeId: 'codex' } } }]) {
+      assert.equal(proposeDelegationPolicy(LOCAL, 'n-a1', 'user', change).ok, false);
+    }
+  });
+
+  test('default scope follows the effective layer; a narrower draft reports hidden inherited rules', () => {
+    assert.ok(writeDelegationPolicy(LOCAL, { scope: 'user' }, BODY, null).ok);
+    const inherited = readDelegationPolicy(LOCAL, { scope: 'user' });
+    const defaulted = proposeDelegationPolicy(LOCAL, 'n-a1', undefined, CHANGE);
+    assert.ok(defaulted.ok);
+    assert.equal(defaulted.result.scope, 'user');
+    assert.equal(defaulted.result.inherited, null);
+    for (const scope of ['workspace', 'chat'] as const) {
+      const proposed = proposeDelegationPolicy(LOCAL, 'n-a1', scope, { upsert: { ...CHANGE.upsert, taskClass: 'review' } });
+      assert.ok(proposed.ok);
+      assert.deepEqual(proposed.result.inherited, { scope: 'user', policy: inherited });
+      assert.deepEqual(proposed.result.hiddenRules, ['simple_research']);
+      assert.deepEqual(readDelegationDraft(LOCAL, proposed.result.draftId)?.inherited, proposed.result.inherited);
+    }
+    assert.ok(writeDelegationPolicy(LOCAL, { scope: 'workspace', workspaceId: 'ws-a' }, BODY, null).ok);
+    const own = proposeDelegationPolicy(LOCAL, 'n-a1', 'workspace', CHANGE);
+    assert.ok(own.ok);
+    assert.equal(own.result.inherited, null);
+    const chat = proposeDelegationPolicy(LOCAL, 'n-a1', 'chat', CHANGE);
+    assert.ok(chat.ok);
+    assert.equal(chat.result.inherited?.scope, 'workspace');
+  });
+
   test('a newer proposal supersedes the chat\'s pending one; a draft whose scope changed since is not confirmed', () => {
-    const first = proposeDelegationPolicy(LOCAL, 'n-a1', 'chat', BODY);
-    const second = proposeDelegationPolicy(LOCAL, 'n-a1', 'chat', withGuidance('newer'));
+    const first = proposeDelegationPolicy(LOCAL, 'n-a1', 'chat', CHANGE);
+    const second = proposeDelegationPolicy(LOCAL, 'n-a1', 'chat', CHANGE);
     assert.ok(first.ok && second.ok);
     assert.equal(readDelegationDraft(LOCAL, first.result.draftId)?.draft.status, 'superseded');
     assert.equal(writeDelegationPolicy(LOCAL, { scope: 'chat', nodeId: 'n-a1' }, withGuidance('edited in Settings'), null).ok, true);
@@ -153,14 +234,26 @@ describe('delegation policy storage', () => {
     assert.equal(discardDelegationDraft(LOCAL, second.result.draftId).ok, true);
   });
 
+  test('a patch based on an existing revision cannot overwrite a later Settings edit', () => {
+    const target = { scope: 'workspace' as const, workspaceId: 'ws-a' };
+    assert.ok(writeDelegationPolicy(LOCAL, target, BODY, null).ok);
+    const proposed = proposeDelegationPolicy(LOCAL, 'n-a1', 'workspace', CHANGE);
+    assert.ok(proposed.ok);
+    assert.equal(readDelegationDraft(LOCAL, proposed.result.draftId)?.draft.baseRevision, 1);
+    assert.ok(writeDelegationPolicy(LOCAL, target, withGuidance('later'), 1).ok);
+    const confirmed = confirmDelegationDraft(LOCAL, proposed.result.draftId);
+    assert.ok(!confirmed.ok && confirmed.code === 'policy_changed');
+    assert.equal(readDelegationDraft(LOCAL, proposed.result.draftId)?.draft.status, 'pending');
+  });
+
   test('another owner can neither read nor confirm a draft', () => {
     process.env.MICHI_CLOUD = '1';
-    const proposed = proposeDelegationPolicy('user-c', 'n-cloud', 'user', BODY);
+    const proposed = proposeDelegationPolicy('user-c', 'n-cloud', 'user', CHANGE);
     assert.ok(proposed.ok);
     assert.equal(readDelegationDraft('user-d', proposed.result.draftId), null);
     const refused = confirmDelegationDraft('user-d', proposed.result.draftId);
     assert.equal(refused.ok === false && refused.code, 'not_found');
-    const elsewhere = proposeDelegationPolicy('user-d', 'n-cloud', 'user', BODY);
+    const elsewhere = proposeDelegationPolicy('user-d', 'n-cloud', 'user', CHANGE);
     assert.equal(elsewhere.ok === false && elsewhere.code, 'not_found');
   });
 });
@@ -320,11 +413,27 @@ describe('delegation policy routes', () => {
     assert.equal((await call('DELETE', '/delegation-policies/workspace/ws-a?expectedRevision=1')).status, 204);
   });
 
+  test('a draft GET exposes the inherited policy and the rules it would hide', async () => {
+    assert.ok(writeDelegationPolicy(LOCAL, { scope: 'user' }, BODY, null).ok);
+    const proposed = proposeDelegationPolicy(LOCAL, 'n-b', 'chat', { upsert: { ...CHANGE.upsert, taskClass: 'review' } });
+    assert.ok(proposed.ok);
+    const read = await call('GET', `/delegation-policy-drafts/${proposed.result.draftId}`);
+    assert.equal(read.status, 200);
+    assert.deepEqual(read.body.inherited, { scope: 'user', policy: readDelegationPolicy(LOCAL, { scope: 'user' }) });
+    assert.deepEqual(read.body.hiddenRules, ['simple_research']);
+    assert.ok(writeDelegationPolicy(LOCAL, { scope: 'chat', nodeId: 'n-b' }, BODY, null).ok);
+    const conflict = await call('POST', `/delegation-policy-drafts/${proposed.result.draftId}/confirm`);
+    assert.equal(conflict.status, 409);
+    assert.equal(conflict.body.error, 'policy_changed');
+  });
+
   test('a draft card is read, confirmed once, and then refused', async () => {
-    const proposed = proposeDelegationPolicy(LOCAL, 'n-b', 'chat', BODY);
+    const proposed = proposeDelegationPolicy(LOCAL, 'n-b', 'chat', CHANGE);
     assert.ok(proposed.ok);
     const read = await call('GET', `/delegation-policy-drafts/${proposed.result.draftId}`);
     assert.equal(read.body.draft.status, 'pending');
+    assert.equal(read.body.inherited, null);
+    assert.deepEqual(read.body.hiddenRules, []);
     assert.equal(read.body.current, null);
     const confirmed = await call('POST', `/delegation-policy-drafts/${proposed.result.draftId}/confirm`);
     assert.equal(confirmed.status, 200);
@@ -344,7 +453,7 @@ describe('delegation policy routes', () => {
     process.env.MICHI_REMOTE_ACCESS = '1';
     assert.equal((await call('PUT', '/delegation-policies/user', put)).status, 403);
     assert.equal((await call('PUT', '/delegation-policies/user', put, { 'x-test-bearer': 'ok' })).status, 200);
-    const proposed = proposeDelegationPolicy(LOCAL, 'n-b', 'chat', BODY);
+    const proposed = proposeDelegationPolicy(LOCAL, 'n-b', 'chat', CHANGE);
     assert.ok(proposed.ok);
     assert.equal((await call('POST', `/delegation-policy-drafts/${proposed.result.draftId}/confirm`, undefined, { 'x-test-bearer': 'ok' })).status, 200);
   });
@@ -365,7 +474,7 @@ describe('delegation policy routes', () => {
     process.env.MICHI_REMOTE_ACCESS = '1';
     assert.deepEqual(await call('PUT', '/delegation-policies/user', put, { 'x-test-bearer': 'ok' }), refused, 'not even with remote access on');
     delete process.env.MICHI_REMOTE_ACCESS;
-    const proposed = proposeDelegationPolicy(LOCAL, 'n-b', 'chat', BODY);
+    const proposed = proposeDelegationPolicy(LOCAL, 'n-b', 'chat', CHANGE);
     assert.ok(proposed.ok);
     assert.deepEqual(await call('POST', `/delegation-policy-drafts/${proposed.result.draftId}/confirm`), refused);
     assert.deepEqual(await call('POST', `/delegation-policy-drafts/${proposed.result.draftId}/discard`), refused);

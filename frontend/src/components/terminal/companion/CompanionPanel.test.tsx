@@ -391,7 +391,7 @@ describe('the panel (DESIGN-v2 §1)', () => {
       measured = 0;
       fireEvent.click(screen.getByRole('button', { name: 'Close Sidekick' }));
       expect(panel()).toBeNull();
-      expect(topbar.querySelector('[data-companion-caption], .companion-caption-edge')).toBeNull();
+      expect(topbar.querySelector('[data-companion-caption]')).toBeNull();
       expect(topbar.style.getPropertyValue('--companion-dock-width')).toBe('');
       expect(measured).toBe(1);
       expect(played).toEqual([]);

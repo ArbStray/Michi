@@ -9,6 +9,7 @@ import { markStructureComplete, markStructurePartial } from '../../state/structu
 
 const selectProject = vi.hoisted(() => vi.fn());
 const revealNode = vi.hoisted(() => vi.fn());
+const extraChats = vi.hoisted(() => [] as Array<{ id: string; title: string; projectId: string; projectName: string }>);
 
 vi.mock('../../state/chatStore', () => ({
   useChatStore: () => ({
@@ -16,11 +17,12 @@ vi.mock('../../state/chatStore', () => ({
       id: 'workspace-1',
       name: 'Workspace A',
       trees: [],
+      edges: [],
       activeTreeId: null,
     },
     projects: [
-      { id: 'workspace-1', name: 'Workspace A', trees: [] },
-      { id: 'workspace-2', name: 'Workspace B', trees: [] },
+      { id: 'workspace-1', name: 'Workspace A', trees: [], edges: [] },
+      { id: 'workspace-2', name: 'Workspace B', trees: [], edges: [] },
     ],
     selection: new Set<string>(),
     clearSelection: vi.fn(),
@@ -36,6 +38,7 @@ vi.mock('../../state/chatStore', () => ({
   }),
   useChatNodesSnapshot: () => ({}),
   selectAllChats: () => [
+    ...extraChats,
     {
       id: 'chat-2',
       title: 'Pricing',
@@ -74,11 +77,24 @@ beforeEach(() => {
   });
   selectProject.mockReset();
   revealNode.mockReset();
+  extraChats.length = 0;
   messageSearch.status = 'ready';
   messageSearch.attempt = 0;
 });
 
 describe('CommandPalette workspace routing', () => {
+  it('cuts title matches to five before rendering ages', () => {
+    extraChats.push(...Array.from({ length: 100 }, (_, i) => ({
+      id: `plan-${i}`, title: `Quarterly plan ${i}`, projectId: 'workspace-2', projectName: 'Workspace B',
+    })), { id: 'exact', title: 'Quarterly plan', projectId: 'workspace-2', projectName: 'Workspace B' });
+    render(<CommandPalette activePage="home" setPage={vi.fn()} onClose={vi.fn()} />);
+    fireEvent.change(screen.getByPlaceholderText('Search chats, commands, messages…'), { target: { value: 'Quarterly plan' } });
+    const chats = screen.getByRole('list', { name: 'Chats' });
+    expect(chats.querySelectorAll('.ui-menu-item')).toHaveLength(5);
+    expect(chats.querySelector('.michi-menu-label')?.textContent).toBe('Quarterly plan');
+    expect(chats.querySelectorAll('.palette-time')).toHaveLength(5);
+  });
+
   it('keeps a specific chat result on the dashboard', () => {
     const setPage = vi.fn();
     render(<CommandPalette activePage="home" setPage={setPage} onClose={vi.fn()} />);

@@ -1,3 +1,4 @@
+import { useUnsent } from '../../state/unsent';
 import { useCallback, useEffect, useRef, useState, type ClipboardEvent as ReactClipboardEvent } from 'react';
 import { toast } from 'sonner';
 import { copyWorkspaceFile, getWebUploadCwd, importWorkspaceFileUpload, type UploadProgress } from '../../services/api';
@@ -41,10 +42,11 @@ function toastFailures(errors: readonly string[], noun: 'file' | 'paste') {
  * A composer's pending attachments and the ways files reach them: drop,
  * paste (files, or long text saved as a .txt), and the file picker. Files
  * are imported into the workspace's .attachments/ folder. A restricted
- * composer (the assistant) takes no files.
+ * composer (the assistant) takes no files. With `nodeId` they stay with that
+ * conversation when its pane closes, an import still running then included.
  */
-export function useComposerAttachments(workspace: AttachmentWorkspace | null | undefined, { restricted = false } = {}) {
-  const [pending, setPending] = useState<PanePendingAttachment[]>([]);
+export function useComposerAttachments(workspace: AttachmentWorkspace | null | undefined, { restricted = false, nodeId }: { restricted?: boolean; nodeId?: string } = {}) {
+  const [pending, setPending] = useUnsent<PanePendingAttachment[]>(nodeId, 'attachments', () => []);
   const [uploadProgress, setUploadProgress] = useState<UploadProgressViewState | null>(null);
   const workspaceId = workspace?.id;
   const workspaceCwd = workspace?.cwd;
@@ -71,11 +73,11 @@ export function useComposerAttachments(workspace: AttachmentWorkspace | null | u
       }
       return next;
     });
-  }, []);
+  }, [setPending]);
 
   const removePending = useCallback((id: string) => {
     setPending((prev) => prev.filter((x) => x.id !== id));
-  }, []);
+  }, [setPending]);
 
   // A workspace with a folder imports there. Web mode (or a workspace
   // without a cwd) uses a backend-allocated upload directory. Null when

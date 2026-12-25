@@ -1,7 +1,8 @@
 import React from 'react';
 import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
-import { vi, describe, it, expect, beforeEach } from 'vitest';
+import { vi, describe, it, expect, beforeEach, afterEach } from 'vitest';
 import AskUserNotice from './AskUserNotice';
+import { APPROVAL_ARM_MS, approvalArm } from './approvalArm';
 import { NoticeAnnounceContext } from './shellNoticeParts';
 import type { ChatNodeState } from '../../state/chatTypes';
 import type { AgentRunPermissionWait } from './agentRuns/agentRunPermissionWaits';
@@ -79,6 +80,22 @@ function approvingNode(nodeId: string, title: string, requestId: number, since?:
   } as unknown as ChatNodeState;
 }
 
+const JOB_QUESTION = 'Create scheduled job “Digest”?\nPermissions: Trust: tools run without asking for approval\nPrompt: “Summarize.”';
+
+/** A conversation where Michi asks to approve its own action (a scheduled job). */
+function jobNode(): ChatNodeState {
+  return {
+    ...askingNode('job', 'Digest chat', 7),
+    pendingUserInput: { requestId: 7, answers: [], questions: [{
+      id: 'q1', question: JOB_QUESTION, header: 'Schedule', multiSelect: false, options: [{ label: 'Create' }, { label: 'Cancel' }],
+      approval: {
+        approve: 'Create', decline: 'Cancel', verb: 'Create', subject: 'Digest',
+        facts: [{ icon: 'permissions', strong: 'Trust', text: 'runs tools without asking', tone: 'warn' }, { icon: 'workspace', text: 'Research' }],
+      },
+    }] },
+  } as unknown as ChatNodeState;
+}
+
 /** Feed a nodes map through the REAL selectors the component passes in. */
 function withNodes(nodes: Record<string, ChatNodeState>) {
   const select = ((selector: (n: Record<string, ChatNodeState>) => unknown) => selector(nodes)) as never;
@@ -91,6 +108,8 @@ function focusPane(nodeId: string | null, openPanes = nodeId ? [nodeId] : []) {
 }
 
 const card = () => screen.getByRole('region', { name: 'Needs you queue' });
+/** A choice's words: its busy words (Create…) sit beside them in the button, hidden. */
+const labelOf = (button: HTMLElement) => button.querySelector('.ui-busy-label > span')?.textContent ?? button.textContent ?? '';
 
 describe('AskUserNotice', () => {
   beforeEach(() => {
@@ -128,7 +147,9 @@ describe('AskUserNotice', () => {
     expect(within(region).getByText('Kiro · Ask')).toBeTruthy();
     const deny = within(region).getByRole('button', { name: 'Deny' });
     const allow = within(region).getByRole('button', { name: 'Allow once' });
-    expect(deny.compareDocumentPosition(allow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // On the desktop Allow once comes first, the one primary (owner 2026-12-23).
+    expect(allow.compareDocumentPosition(deny) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(allow.className).toContain('ui-btn--primary');
     // Nothing to open yet: its head is not a link to a conversation.
     fireEvent.click(within(region).getByText('Start a thread in michi-dev'));
     expect(actions.revealNode).not.toHaveBeenCalled();
@@ -293,7 +314,7 @@ describe('AskUserNotice', () => {
     render(<AskUserNotice />);
     expect(card().textContent).toContain('git push origin Push dev');
     const button = (name: string) => within(card()).getByRole('button', { name });
-    expect(within(card()).getAllByRole('button')).toEqual([button('Open Push dev'), button('Shrink Needs you'), button('Deny'), button('Allow once')]);
+    expect(within(card()).getAllByRole('button')).toEqual([button('Open Push dev'), button('Shrink Needs you'), button('Allow once'), button('Deny')]);
     expect(document.activeElement).toBe(document.body);
 
     // The second click of a double click never answers.
@@ -308,29 +329,55 @@ describe('AskUserNotice', () => {
     expect(actions.revealNode).toHaveBeenCalledWith('push', { messageId: 'push-m1' });
   });
 
+  it('makes the next approval wait a moment in the place of the one answered (approvalArm.ts)', async () => {
+    approvalArm.ms = APPROVAL_ARM_MS;
+    vi.useFakeTimers({ now: Date.now(), toFake: ['Date'] });
+    try {
+      const next = approvingNode('next', 'Next', 4, Date.now() - 2 * MINUTE);
+      withNodes({ push: approvingNode('push', 'Push dev', 3, Date.now() - 8 * MINUTE), next });
+      const { rerender } = render(<AskUserNotice />);
+      const allow = () => card().querySelector<HTMLElement>('.ask-notice-head :not([data-leaving]) > .shell-notice-foot .t-permission-decision--primary')!;
+      // The card just appeared under the pointer.
+      fireEvent.click(allow(), { detail: 1 });
+      expect(actions.resolvePermission).not.toHaveBeenCalled();
+      vi.setSystemTime(Date.now() + APPROVAL_ARM_MS);
+      fireEvent.click(allow(), { detail: 1 });
+      expect(actions.resolvePermission.mock.calls).toEqual([['push', 'once']]);
+
+      withNodes({ next });
+      rerender(<AskUserNotice />);
+      await waitFor(() => expect(card().textContent).toContain('git push origin Next'));
+      // A new click, not a double click's second: still too soon for the request that just moved up.
+      fireEvent.click(allow(), { detail: 1 });
+      expect(actions.resolvePermission).toHaveBeenCalledTimes(1);
+      vi.setSystemTime(Date.now() + APPROVAL_ARM_MS);
+      fireEvent.click(allow(), { detail: 1 });
+      expect(actions.resolvePermission.mock.calls[1]).toEqual(['next', 'once']);
+    } finally {
+      approvalArm.ms = 0;
+      vi.useRealTimers();
+    }
+  });
+
   it("answers Michi's own approval at its head with its choices, and shows what it risks", () => {
-    const question = 'Create scheduled job “Digest”?\nPermissions: Trust: tools run without asking for approval\nPrompt: “Summarize.”';
-    withNodes({
-      job: {
-        ...askingNode('job', 'Digest chat', 7),
-        pendingUserInput: { requestId: 7, answers: [], questions: [{
-          id: 'q1', question, header: 'Schedule', multiSelect: false, options: [{ label: 'Create' }, { label: 'Cancel' }],
-          approval: {
-            approve: 'Create', decline: 'Cancel', verb: 'Create', subject: 'Digest',
-            facts: [{ icon: 'permissions', strong: 'Trust', text: 'runs tools without asking', tone: 'warn' }, { icon: 'workspace', text: 'Research' }],
-          },
-        }] },
-      } as unknown as ChatNodeState,
-    });
+    const question = JOB_QUESTION;
+    withNodes({ job: jobNode() });
     render(<AskUserNotice />);
     expect(card().textContent).toContain('Create Digest');
     expect(card().textContent).not.toContain('Prompt:');
     expect(card().textContent).toContain('Trust runs tools without asking');
     expect(card().textContent).not.toContain('Research');
     expect(within(card()).queryByRole('button', { name: /answer the agent's question/ })).toBeNull();
+    // The desktop's order and weights, as a tool approval's (owner 2026-12-23): the approving choice first
+    // and primary, the decline beside it; still nothing takes the focus by itself.
     const choices = within(card()).getAllByRole('button', { name: /^(Cancel|Create)$/ });
-    expect(choices).toEqual([within(card()).getByRole('button', { name: 'Cancel' }), within(card()).getByRole('button', { name: 'Create' })]);
-    fireEvent.click(choices[1], { detail: 1 });
+    expect(choices).toEqual([within(card()).getByRole('button', { name: 'Create' }), within(card()).getByRole('button', { name: 'Cancel' })]);
+    expect(choices.map((button) => button.className)).toEqual([
+      'ui-btn ui-btn--primary ui-btn--decision ask-notice-cta t-permission-decision t-permission-decision--primary',
+      'ui-btn ui-btn--decision ask-notice-cta t-permission-decision t-permission-decision--secondary',
+    ]);
+    expect(document.activeElement).toBe(document.body);
+    fireEvent.click(choices[0], { detail: 1 });
     expect(actions.resolveUserInputRequest).toHaveBeenCalledWith('job', [{ id: 'q1', question, answer: 'Create' }]);
     expect(actions.resolvePermission).not.toHaveBeenCalled();
   });
@@ -352,7 +399,7 @@ describe('AskUserNotice', () => {
     expect(card().querySelector('.ask-notice-question')?.textContent).toBe('Approve Bash?');
     expect(card().querySelector('.ask-notice-detail')?.textContent).toBe('git push origin dev');
     const choices = within(card()).getAllByRole('button', { name: /^(Deny|Allow once)$/ });
-    expect(choices).toEqual([within(card()).getByRole('button', { name: 'Deny' }), within(card()).getByRole('button', { name: 'Allow once' })]);
+    expect(choices).toEqual([within(card()).getByRole('button', { name: 'Allow once' }), within(card()).getByRole('button', { name: 'Deny' })]);
 
     // Its tool call read: what it is for, then the command and where it runs.
     withNodes({ push: claude([{ id: 'tc-1', title: 'Bash', status: 'pending', kind: 'execute', inputJson: JSON.stringify({ command: 'git push origin dev', description: 'Push the fix' }) }]) });
@@ -596,5 +643,165 @@ describe('AskUserNotice', () => {
     render(<AskUserNotice />);
     expect(screen.getByRole('button', { name: 'Needs you, 1' })).toBeTruthy();
     expect(screen.queryByRole('region', { name: 'Needs you queue' })).toBeNull();
+  });
+});
+
+describe('AskUserNotice on a phone', () => {
+  const width = window.innerWidth;
+  const phoneWidth = (value: number) => act(() => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value });
+    window.dispatchEvent(new Event('resize'));
+  });
+  const now = Date.now();
+  const five = () => Object.fromEntries(['a', 'b', 'c', 'd', 'e'].map((id, index) => [id, askingNode(id, id.toUpperCase(), index + 1, now - (10 - index) * MINUTE)]));
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    sessionStorage.clear();
+    vi.mocked(chatStore.useChatActions).mockReturnValue(actions as never);
+    vi.mocked(chatStore.useChatProjects).mockReturnValue({ projects: [] } as never);
+    vi.mocked(runWaits.useAgentRunPermissionWaits).mockReturnValue([]);
+    vi.mocked(peerApprovals.usePeerApprovals).mockReturnValue([]);
+    focusPane(null);
+    setPanePresenceDashboardVisible(false);
+    resetBotModeShownForTests();
+    phoneWidth(390);
+  });
+  afterEach(() => phoneWidth(width));
+
+  it("keeps Michi's own approval as it was: the decline first, both alike", () => {
+    withNodes({ job: jobNode() });
+    render(<AskUserNotice />);
+    const choices = within(card()).getAllByRole('button', { name: /^(Cancel|Create)$/ });
+    expect(choices.map((button) => [labelOf(button), button.className])).toEqual([
+      ['Cancel', 'ui-btn ui-btn--decision ask-notice-cta'],
+      ['Create', 'ui-btn ui-btn--decision ask-notice-cta'],
+    ]);
+  });
+
+  it('shows Home only the longest wait, the rest behind +N more', () => {
+    withNodes(five());
+    render(<AskUserNotice />);
+    expect(within(card()).getByRole('heading').textContent).toBe('A');
+    expect(within(card()).queryAllByRole('button', { name: /waiting/ })).toHaveLength(0);
+    const more = within(card()).getByRole('button', { name: '+4 more' });
+    expect(more.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(more);
+    expect(within(card()).getAllByRole('button', { name: /waiting/ })).toHaveLength(4);
+    expect(within(card()).getByRole('button', { name: 'Fewer' }).getAttribute('aria-expanded')).toBe('true');
+    expect(actions.revealNode).not.toHaveBeenCalled();
+  });
+
+  it('rests as its tab while a conversation is open: a new wait counts up and is said, a tap opens the card', async () => {
+    const announce = vi.fn();
+    const view = <NoticeAnnounceContext.Provider value={announce}><AskUserNotice /></NoticeAnnounceContext.Provider>;
+    withNodes({ open: askingNode('open', 'Open', 9, now), a: askingNode('a', 'A', 1, now - 9 * MINUTE) });
+    focusPane('open');
+    act(() => setPanePresenceDashboardVisible(true));
+    const { rerender } = render(view);
+    expect(screen.getByRole('button', { name: 'Needs you, 1' })).toBeTruthy();
+    expect(screen.queryByRole('region', { name: 'Needs you queue' })).toBeNull();
+
+    withNodes({ open: askingNode('open', 'Open', 9, now), a: askingNode('a', 'A', 1, now - 9 * MINUTE), b: approvingNode('b', 'B', 2, now - MINUTE) });
+    rerender(view);
+    expect(await screen.findByRole('button', { name: 'Needs you, 2' })).toBeTruthy();
+    expect(screen.queryByRole('region', { name: 'Needs you queue' })).toBeNull();
+    expect(announce).toHaveBeenCalledWith('Approval: B');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Needs you, 2' }));
+    expect(await screen.findByRole('region', { name: 'Needs you queue' })).toBeTruthy();
+    // The person's own choice: something new no longer puts it away.
+    withNodes({ open: askingNode('open', 'Open', 9, now), a: askingNode('a', 'A', 1, now - 9 * MINUTE), b: approvingNode('b', 'B', 2, now - MINUTE), c: askingNode('c', 'C', 3, now) });
+    rerender(view);
+    expect(card()).toBeTruthy();
+    // Shrinking it there puts it back to rest, and is not kept for Home.
+    fireEvent.click(within(card()).getByRole('button', { name: 'Shrink Needs you' }));
+    expect(await screen.findByRole('button', { name: 'Needs you, 3' })).toBeTruthy();
+    act(() => setPanePresenceDashboardVisible(false));
+    expect(await screen.findByRole('region', { name: 'Needs you queue' })).toBeTruthy();
+  });
+
+  it('holds the card opened in a conversation until that conversation is left', async () => {
+    withNodes({ open: askingNode('open', 'Open', 9, now), other: askingNode('other', 'Other', 8, now), a: askingNode('a', 'A', 1, now - 9 * MINUTE) });
+    focusPane('open', ['open', 'other']);
+    act(() => setPanePresenceDashboardVisible(true));
+    const { rerender } = render(<AskUserNotice />);
+    fireEvent.click(screen.getByRole('button', { name: /^Needs you, / }));
+    expect(await screen.findByRole('region', { name: 'Needs you queue' })).toBeTruthy();
+    focusPane('other', ['open', 'other']);
+    rerender(<AskUserNotice />);
+    expect(await screen.findByRole('button', { name: /^Needs you, / })).toBeTruthy();
+    focusPane('open', ['open', 'other']);
+    rerender(<AskUserNotice />);
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Needs you queue' })).toBeNull());
+  });
+
+  it('opens a conversation from Home without remembering a shrink: back on Home the card shows', async () => {
+    withNodes({ a: askingNode('a', 'A', 1, now - 9 * MINUTE), b: askingNode('b', 'B', 2, now) });
+    const { rerender } = render(<AskUserNotice />);
+    fireEvent.click(within(card()).getByRole('button', { name: /answer the agent's question/i }));
+    expect(actions.revealNode).toHaveBeenCalledWith('a', { messageId: 'a-m1' });
+    focusPane('a');
+    act(() => setPanePresenceDashboardVisible(true));
+    rerender(<AskUserNotice />);
+    expect(await screen.findByRole('button', { name: 'Needs you, 1' })).toBeTruthy();
+    focusPane(null);
+    act(() => setPanePresenceDashboardVisible(false));
+    rerender(<AskUserNotice />);
+    expect(await screen.findByRole('region', { name: 'Needs you queue' })).toBeTruthy();
+  });
+
+  it('keeps the desktop as it was: a conversation open leaves the card up', () => {
+    phoneWidth(1280);
+    withNodes({ open: askingNode('open', 'Open', 9, now), a: askingNode('a', 'A', 1, now - 9 * MINUTE) });
+    focusPane('open');
+    act(() => setPanePresenceDashboardVisible(true));
+    render(<AskUserNotice />);
+    expect(card()).toBeTruthy();
+  });
+});
+
+describe('AskUserNotice question text', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    sessionStorage.clear();
+    vi.mocked(chatStore.useChatActions).mockReturnValue(actions as never);
+    vi.mocked(chatStore.useChatProjects).mockReturnValue({ projects: [] } as never);
+    vi.mocked(runWaits.useAgentRunPermissionWaits).mockReturnValue([]);
+    vi.mocked(peerApprovals.usePeerApprovals).mockReturnValue([]);
+    focusPane(null);
+    setPanePresenceDashboardVisible(false);
+  });
+  const asking = (questions: string[]) => {
+    const node = askingNode('q', 'Flaky test', 1);
+    return { ...node, pendingUserInput: { ...node.pendingUserInput!, questions: questions.map((question) => ({ question, options: [], multiSelect: false })) } } as ChatNodeState;
+  };
+  const line = () => card().querySelector('.ask-notice-question')?.textContent;
+  const LONG = 'The chat-blocks e2e test fails about one run in twenty. Rerunning it in CI hides the failure; fixing the race takes longer. Which should I do?';
+
+  it('leads a long question with what it asks, its context after', () => {
+    withNodes({ q: asking([LONG]) });
+    render(<AskUserNotice />);
+    expect(line()).toBe('Which should I do? The chat-blocks e2e test fails about one run in twenty. Rerunning it in CI hides the failure; fixing the race takes longer.');
+  });
+
+  it('shows a question with nothing around its ask as written', () => {
+    withNodes({ q: asking(['Rerun the chat-blocks e2e test in CI, or fix the race in its answer hook first?']) });
+    render(<AskUserNotice />);
+    expect(line()).toBe('Rerun the chat-blocks e2e test in CI, or fix the race in its answer hook first?');
+  });
+
+  it('leads with the first question’s ask when one card asks several', () => {
+    withNodes({ q: asking([LONG, 'Which branch?']) });
+    render(<AskUserNotice />);
+    expect(line()?.startsWith('Which should I do? ')).toBe(true);
+    expect(line()).not.toContain('Which branch?');
+  });
+
+  it('keeps an approval’s action line whole', () => {
+    const node = approvingNode('push', 'Push dev', 3);
+    withNodes({ push: { ...node, pendingPermission: { ...node.pendingPermission!, title: 'Push the release branch to origin now. It has three commits that are not on dev yet. Go ahead?' } } as ChatNodeState });
+    render(<AskUserNotice />);
+    expect(line()).toBe('Push the release branch to origin now. It has three commits that are not on dev yet. Go ahead?');
   });
 });

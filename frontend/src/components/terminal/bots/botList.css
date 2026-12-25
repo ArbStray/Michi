@@ -12,10 +12,10 @@
 .bot-list { --bot-row-left: max(var(--sb-area-left, 20px), 8px); }
 .bot-list__rows { display: flex; flex-direction: column; gap: 1px; padding-top: 4px; }
 .bot-row {
-  width: 100%;
+  --area-row-left: var(--bot-row-left);
+  width: calc(100% + var(--sb-bleed-left, 0px) + var(--sb-bleed-right, 0px));
   gap: 12px;
   padding-block: 8px;
-  padding-left: var(--bot-row-left);
   border: 0;
   background: none;
   text-align: left;

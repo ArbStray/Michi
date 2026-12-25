@@ -106,11 +106,11 @@ const acted = new Set<string>();
 // published item itself so a subsequent snapshot cannot replay this Undo.
 const restoring = new Map<string, symbol>();
 const restoredItems = new WeakMap<CompanionItemDto, number>();
-export async function restoreCompanionRow(id: string): Promise<CompanionItemDto> {
+export async function restoreCompanionRow(id: string, version?: string): Promise<CompanionItemDto> {
   const request = Symbol();
   restoring.set(id, request);
   try {
-    const answer = await actOnCompanionItem(id, { action: 'restore' });
+    const answer = await actOnCompanionItem(id, { action: 'restore', ...(version === undefined ? {} : { version }) });
     if (restoring.get(id) === request) {
       const visible = getCompanionState().snapshot?.items.find(item => item.id === id);
       if (visible) restoredItems.set(visible, Date.now());
@@ -278,9 +278,9 @@ function useEntryActions(entry: CompanionTodayEntry, extra: EntryExtras): EntryH
     // Noted before the store drops the row, which is when its exit is decided.
     for (const id of ids) acted.add(id);
     try {
-      await Promise.all(ids.map((id) => actOnCompanionItem(id, action)));
+      await Promise.all(items.map((item) => actOnCompanionItem(item.id, { ...action, version: item.version })));
       if (done?.undo) {
-        recordUndo({ label: done.text, toast: done.toast ?? true, undo: () => Promise.all(ids.map(restoreCompanionRow)) });
+        recordUndo({ label: done.text, toast: done.toast ?? true, undo: () => Promise.all(items.map((item) => restoreCompanionRow(item.id, item.version))) });
       } else if (done) toast(done.text);
     } catch (error) {
       toast.error(`Couldn’t update ${subject}: ${errorText(error)}`);
@@ -320,7 +320,7 @@ function useEntryActions(entry: CompanionTodayEntry, extra: EntryExtras): EntryH
     setBusy(true);
     acted.add(mail.id);
     try {
-      await actOnCompanionItem(mail.id, { action: 'mute' });
+      await actOnCompanionItem(mail.id, { action: 'mute', version: mail.version });
     } catch (error) {
       toast.error(`Couldn’t update ${subject}: ${errorText(error)}`);
       return;
@@ -333,7 +333,7 @@ function useEntryActions(entry: CompanionTodayEntry, extra: EntryExtras): EntryH
     toast.dismiss(writing);
     const rule = draft?.rule;
     if (!draft || !rule) {
-      recordUndo({ label: 'It won’t show again', toast: said('Won’t show again', 'won’t show again', 'muted'), undo: () => restoreCompanionRow(mail.id) });
+      recordUndo({ label: 'It won’t show again', toast: said('Won’t show again', 'won’t show again', 'muted'), undo: () => restoreCompanionRow(mail.id, mail.version) });
       return;
     }
     scheduleCompanionRefresh();
@@ -345,7 +345,7 @@ function useEntryActions(entry: CompanionTodayEntry, extra: EntryExtras): EntryH
       undo: async () => {
         await deleteCompanionEmailRule(rule.id);
         scheduleCompanionRefresh();
-        return restoreCompanionRow(mail.id);
+        return restoreCompanionRow(mail.id, mail.version);
       },
     });
   };

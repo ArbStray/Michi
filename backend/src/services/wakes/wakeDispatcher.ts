@@ -548,6 +548,7 @@ export class WakeDispatcher {
         markBegun(id, rendered.beganDetail);
         return 'done';
       }
+      if (this.halted()) return 'done';
       if (error instanceof SessionChangedError) return 'session_changed';
       if (error instanceof TurnGuardError) {
         settleWake(id, 'undeliverable', `guard:${error.code}`, this.now());

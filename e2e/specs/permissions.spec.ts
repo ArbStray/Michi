@@ -3,6 +3,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { installMockApi, bootWithWorkspace, sseBody } from '../fixtures/mockApi';
 import type { ChatPermissionSettings } from 'michi-shared';
 import { COMPOSER_EDITOR, leaveSettings, openSettings as openSettingsSection, settingsMain } from '../fixtures/shell';
+import { approvalArmed } from '../fixtures/approvalArm';
 
 type PermissionSource = 'acp_permission' | 'claude_prompt_tool' | 'codex_approval' | 'michi_policy';
 type PermissionOption = { optionId: string; name: string; kind: string };
@@ -38,6 +39,9 @@ async function fixture(page: Page, initial: ChatPermissionSettings = { global: f
           availableRuntimes: registeredRuntimeIds.map((id) => ({ id, label: id, available: true })),
         } });
         return true;
+      }
+      if (path.endsWith('/agent/runtime-catalog')) {
+        await route.fulfill({ json: { models: [], providers: [], capabilities: { models: false, providerModels: false, reasoning: false } } }); return true;
       }
       if (request.method() === 'POST' && path.endsWith('/agent/options')) {
         state.runtimeId = request.postDataJSON().runtime ?? state.runtimeId;
@@ -132,6 +136,7 @@ for (const source of ['acp_permission', 'claude_prompt_tool', 'codex_approval', 
     await requestPermission(page, source);
     await expect(page.getByTestId('permission-source').locator('..')).toContainText('Test write approval');
     expect(state.responses).toEqual([]);
+    await approvalArmed(page);
     await page.getByRole('button', { name: /^Deny/ }).click();
     await expect.poll(() => state.responses).toEqual([{ requestId: 401, optionId: 'provider-deny' }]);
   });
@@ -140,7 +145,8 @@ for (const [button, optionId] of [['Allow once', 'provider-allow-once'], ['Alway
   test(`manual ${button} preserves the provider option ID`, async ({ page }) => {
     const state = await fixture(page); await send(page);
     await requestPermission(page, 'michi_policy');
-    await expectDecisionSize(page.locator('.t-permission-choice'));
+    await expectDecisionSize(page.locator(CHOICES));
+    await approvalArmed(page);
     await page.getByRole('button', { name: new RegExp(`^${button}`) }).click();
     await expect.poll(() => state.responses).toEqual([{ requestId: 401, optionId }]);
   });
@@ -257,7 +263,7 @@ test('a YOLO draft becomes Trust when switched to Pi and sends the displayed mod
   await selectMode(page, 'YOLO');
   const settings = await openSettings(page);
   await settings.getByRole('button', { name: /^New chats/ }).click();
-  await page.getByRole('button', { name: /^Select runtime:/ }).click();
+  await page.getByRole('group', { name: 'Model groups' }).getByRole('button', { name: 'pi', exact: true }).click();
   await page.getByRole('menuitemradio', { name: 'pi', exact: true }).click();
   await expect.poll(() => state.runtimeId).toBe('pi');
   await leaveSettings(page);
@@ -277,7 +283,7 @@ test('an existing Codex chat keeps YOLO after the default runtime switches to Pi
   await finishTurn(page);
   const settings = await openSettings(page);
   await settings.getByRole('button', { name: /^New chats/ }).click();
-  await page.getByRole('button', { name: /^Select runtime:/ }).click();
+  await page.getByRole('group', { name: 'Model groups' }).getByRole('button', { name: 'pi', exact: true }).click();
   await page.getByRole('menuitemradio', { name: 'pi', exact: true }).click();
   await leaveSettings(page);
   await expect(page.getByRole('button', { name: 'Permissions: YOLO', exact: true })).toBeVisible();
@@ -292,8 +298,11 @@ test('an existing Codex chat keeps YOLO after the default runtime switches to Pi
  * each grant that lasts (Always allow this tool, Trust all tools) has a row
  * of its own (owner pick C, 2026-12-13). A wide banner keeps them on one row.
  */
+/** The phone's choices (.t-permission-choice) and the desktop's (.t-permission-decision, owner 2026-12-23). */
+const CHOICES = '.t-permission-choice, .t-permission-decision';
+
 async function choiceRows(page: Page): Promise<string[][]> {
-  return page.locator('.t-permission-choice').evaluateAll((buttons) => {
+  return page.locator(CHOICES).evaluateAll((buttons) => {
     const rows = new Map<number, Array<{ x: number; label: string }>>();
     for (const el of buttons) {
       const box = el.getBoundingClientRect();
@@ -311,6 +320,7 @@ test.describe('on a phone', () => {
     await fixture(page); await send(page);
     await requestPermission(page, 'michi_policy');
     await expect(page.locator('.t-permission-choice')).toHaveCount(4);
+    await expect(page.locator('.t-permission-decision')).toHaveCount(0);
     expect(await choiceRows(page)).toEqual([['Deny', 'Allow once'], ['Always allow this tool'], ['Trust all tools for this session']]);
     // The pair splits the row; a lasting grant spans it; none wraps its label.
     const [deny, once, always] = await Promise.all(['Deny', 'Allow once', 'Always allow this tool'].map((name) => page.getByRole('button', { name, exact: true }).boundingBox()));
@@ -320,10 +330,21 @@ test.describe('on a phone', () => {
   });
 });
 
-test('a wide banner keeps its choices on one row', async ({ page }) => {
+test('a wide banner keeps its choices on one row: Allow once, Deny, then the lasting ones at its end (owner 2026-12-23)', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await fixture(page); await send(page);
   await requestPermission(page, 'michi_policy');
-  await expect(page.locator('.t-permission-choice')).toHaveCount(4);
-  expect(await choiceRows(page)).toEqual([['Deny', 'Allow once', 'Always allow this tool', 'Trust all tools for this session']]);
+  await expect(page.locator(CHOICES)).toHaveCount(4);
+  expect(await choiceRows(page)).toEqual([['Allow once', 'Deny', 'Always allow this tool in this chat', 'Trust all tools for this session']]);
+  // Allow once is the one filled button; the lasting choices sit at the row's far end, muted.
+  const look = await page.locator(CHOICES).evaluateAll((buttons) => buttons.map((el) => {
+    const s = getComputedStyle(el);
+    return { label: (el.textContent ?? '').trim(), fill: s.backgroundColor, ink: s.color, right: el.getBoundingClientRect().right, rowRight: el.parentElement!.getBoundingClientRect().right };
+  }));
+  const filled = look.filter((button) => !/rgba\(0, 0, 0, 0\)|transparent/.test(button.fill)).map((button) => button.label);
+  expect(filled).toEqual(['Allow once']);
+  expect(Math.abs(look[3].right - look[3].rowRight)).toBeLessThanOrEqual(1);
+  expect(look[2].ink).toBe(look[3].ink);
+  expect(look[2].ink).not.toBe(look[1].ink);
+  await expect(page.getByText('Always allow covers this tool in this chat only.')).toHaveCount(0);
 });

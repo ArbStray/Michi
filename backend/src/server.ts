@@ -1,5 +1,6 @@
 // First: the background service reads ~/.michi/.env before any module reads its settings.
 import './bootEnv';
+import { resolveBranchBoundary } from './services/branchBoundary';
 import { startMetaAgentMetrics, stopMetaAgentMetrics } from './services/metaAgentMetrics';
 import { stopSearchReader } from './services/searchReader';
 import { nextPerformanceContext, startEventLoopDiagnostics, withPerformanceContext } from './services/performanceDiagnostics';
@@ -251,6 +252,7 @@ import { workflowTurnOrigin } from './services/workflows/turnOrigin';
 import { convertWorkflowPresets } from './services/workflows/presetConversion';
 import { workflowApplyHook, workflowDiscardHook } from './services/agentRunActions';
 import { configureWorkflowScriptTools } from './agents/workflowScriptTool';
+import { configureSaveWorkflowTool } from './agents/saveWorkflowTool';
 import { configureScriptRunPanes } from './agents/paneInspectionScript';
 import { effectiveDelegationPolicyForChat } from './services/delegationPolicies';
 import { getNodeWorkspaceId } from './services/repository/ownership';
@@ -448,7 +450,9 @@ log.info('boot', 'agent config loaded');
 configureRuntimeDeps({
   onSessionStateChanged: persistSessionState,
   chatPermissions: { getMode: resolveChatPermissionMode, getApproveForMe: resolveChatApproveForMe, hasGrant: hasChatToolGrant, grant: grantChatTool, resetToken: chatPermissionResetToken },
-  historyStore: { getNode, listMessages, getWorkspace, getWorkspaceInstructions, getPlanSnapshot: sessionPlanSnapshot },
+  historyStore: { getNode, listMessages, getWorkspace, getWorkspaceInstructions, getPlanSnapshot: sessionPlanSnapshot,
+    getBranchHistory: (childNodeId, parentNodeId, userId) => resolveBranchBoundary({ childNodeId, parentNodeId, userId })?.messages,
+  },
   dataDir: getMichiDataDir(),
   nativeStorage: {
     chatNodeState: getNodeLiveness,
@@ -759,6 +763,10 @@ const scriptWorkflows: ScriptWorkflowService = new ScriptWorkflowService({
   hub: workflowRunHub,
   activeCallerTurnId: (nodeId, turnId) => chatHub.activeTurnIdForNode(nodeId, turnId),
   allowsRun: (requirements) => scriptWorkflowsFeature.allowsRun(requirements),
+  approvalFor: (nodeId, ownerUserId) => ({
+    needsApproval: scriptWorkflowsFeature.needsApproval(),
+    mode: resolveChatPermissionMode(nodeId, process.env.MICHI_CLOUD === '1' ? ownerUserId : undefined),
+  }),
   policyFor: effectiveDelegationPolicyForChat,
   workspaceIsGit: chatWorkspaceIsGit,
   runtimeCheck: (runtimeId, executor, access) => {
@@ -812,6 +820,7 @@ const scriptWorkflows: ScriptWorkflowService = new ScriptWorkflowService({
   },
 });
 const stopWorkflowStarts = chatHub.onTurnFinalized(turn => scriptWorkflows.callerTurnFinalized(turn));
+configureSaveWorkflowTool(scriptWorkflows);
 wakeSources.register(scriptRunEndWake.source);
 configureWorkflowScriptTools({
   propose: (caller, args) => scriptWorkflows.propose(caller, args),
@@ -825,6 +834,7 @@ configureScriptRunPanes({
   subscribe: (listener) => workflowRunHub.subscribe((ownerUserId, run) => listener(ownerUserId, run)),
 });
 agentRunAssembly = createAgentRunAssembly({
+  modelCatalogs: async (ownerUserId) => (await multiModelReadyModels.snapshot(ownerUserId)).runtimes,
   isEnabled: () => customAgentsFeature.isEnabled(),
   chatManager,
   defaultCwd,

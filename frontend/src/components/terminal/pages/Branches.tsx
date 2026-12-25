@@ -208,16 +208,14 @@ export default function Branches({ onNav }: { onNav?: (page: PageId) => void } =
         <article className="branches-document">
         <header style={{ marginBottom: root?.overview ? 40 : 56 }}>
           <div
+            className="t-small-heading branches-kicker"
             style={{
-              color: 'var(--term-accent-text)',
               fontSize: 'var(--fs-xs)',
-              letterSpacing: 'var(--ls-caps-wide)',
               marginBottom: 12,
               fontFamily: 'var(--message-code-font)',
-              textTransform: 'uppercase',
             }}
           >
-            Branch Document
+            Branch document
           </div>
           <BranchHeading
             id={root ? branchAnchorId(root.nodeId) : undefined}
@@ -286,13 +284,11 @@ function BranchDirectory({
   return (
     <nav ref={navRef} className="branches-directory" aria-label="Branch directory">
       <div
+        className="t-small-heading branches-directory__cap"
         style={{
           padding: '0 16px 8px',
-          color: 'var(--term-muted)',
           fontFamily: 'var(--message-code-font)',
           fontSize: 'var(--fs-2xs)',
-          letterSpacing: 'var(--ls-caps-wide)',
-          textTransform: 'uppercase',
         }}
       >
         Outline

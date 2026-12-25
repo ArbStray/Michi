@@ -5,6 +5,7 @@ import { toolCommand, toolPath } from './toolInput';
 import { subagentToolInfo } from './subagentTools';
 import { michiCopy, toolKind } from './toolKind';
 import { commandPhrase, commandSegments, isSimpleCommand, stripEnv } from './commandPhrase';
+import { memoByTool } from './toolMemo';
 
 const GIT_PREFIX = String.raw`git\s+(?:(?:-C|-c|--git-dir|--work-tree)\s+\S+\s+|--no-pager\s+)*`;
 const STATE_SEGMENT = new RegExp(
@@ -16,7 +17,7 @@ const GIT_GLYPH = new RegExp(String.raw`^${GIT_PREFIX}(merge|push|commit)\b`);
 /** True for calls that change state: edits/writes, and commits, pushes, merges, removals, installs. */
 const MICHI_WRITES = new Set<PhraseVerb>(['save', 'update', 'edit', 'create', 'delete', 'send', 'start', 'configure', 'cancel']);
 
-export function changesState(tool: ToolCallState): boolean {
+export const changesState = memoByTool((tool: ToolCallState): boolean => {
   if (subagentToolInfo(tool)) return true;
   const copy = michiCopy(tool);
   if (copy) return MICHI_WRITES.has(copy.verb);
@@ -25,12 +26,12 @@ export function changesState(tool: ToolCallState): boolean {
   if (kind !== 'bash') return false;
   const command = toolCommand(tool);
   return !!command && commandSegments(command).some((s) => STATE_SEGMENT.test(s));
-}
+});
 
 export type OutcomeIcon = 'terminal' | 'file' | 'search' | 'edit' | 'merge' | 'push' | 'commit' | 'agent' | 'fail';
 
 /** The hanging icon for a call: git merge/push/commit get their own glyph, else its kind. */
-export function toolOutcomeIcon(tool: ToolCallState): OutcomeIcon {
+export const toolOutcomeIcon = memoByTool((tool: ToolCallState): OutcomeIcon => {
   const kind = toolKind(tool);
   if (kind === 'subagent') return 'agent';
   if (changesState(tool) && michiCopy(tool)) return 'edit';
@@ -49,9 +50,9 @@ export function toolOutcomeIcon(tool: ToolCallState): OutcomeIcon {
   if (kind === 'grep' || kind === 'glob') return 'search';
   if (kind === 'edit' || kind === 'write') return 'edit';
   return 'terminal';
-}
+});
 
-function recoveryKey(tool: ToolCallState): string | undefined {
+const recoveryKey = memoByTool((tool: ToolCallState): string | undefined => {
   const kind = toolKind(tool);
   if (kind === 'bash') {
     const command = toolCommand(tool);
@@ -59,21 +60,33 @@ function recoveryKey(tool: ToolCallState): string | undefined {
   }
   const path = toolPath(tool);
   return path ? `${kind}:${path}` : undefined;
-}
+});
 
 /**
  * Failed calls a later call recovered: same kind, the same command (leading
  * `ENV=…` assignments ignored) or file path, and it succeeded. Maps the failed
- * id to the recovering id. `tools` is a turn's calls in stream order.
+ * id to the recovering id (the first such call after it), in stream order.
+ * `tools` is a turn's calls in stream order. One pass from the end keeps the
+ * first success after each call by kind and key, so a long turn with many
+ * failures does not compare every pair.
  */
 export function findRecoveries(tools: readonly ToolCallState[]): Map<string, string> {
   const out = new Map<string, string>();
+  if (!tools.some((t) => isFailedStatus(t.status))) return out;
+  const fixes = new Array<ToolCallState | undefined>(tools.length);
+  const firstSuccess = new Map<string, ToolCallState>();
+  for (let i = tools.length - 1; i >= 0; i--) {
+    const t = tools[i];
+    const failed = isFailedStatus(t.status);
+    if (!failed && !isTerminalStatus(t.status)) continue;
+    const key = recoveryKey(t);
+    if (!key) continue;
+    const slot = `${toolKind(t)}\u0000${key}`;
+    if (failed) fixes[i] = firstSuccess.get(slot);
+    else firstSuccess.set(slot, t);
+  }
   tools.forEach((failed, i) => {
-    if (!isFailedStatus(failed.status)) return;
-    const key = recoveryKey(failed);
-    if (!key) return;
-    const fix = tools.slice(i + 1).find((t) =>
-      isTerminalStatus(t.status) && !isFailedStatus(t.status) && toolKind(t) === toolKind(failed) && recoveryKey(t) === key);
+    const fix = fixes[i];
     if (fix) out.set(failed.id, fix.id);
   });
   return out;

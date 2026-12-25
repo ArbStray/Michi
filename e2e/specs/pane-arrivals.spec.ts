@@ -72,8 +72,9 @@ test('a branch that opens off screen leaves a tab on the right edge that takes y
   const tab = page.getByRole('group', { name: 'New branches' }).getByRole('button');
   await expect(tab).toHaveCount(1);
   await expect(page.getByRole('group', { name: 'New branches' })).toContainText('New branch');
+  // The card sits flush with the strip's right edge; its rows are inset in it.
   await expect.poll(async () => {
-    const box = (await tab.boundingBox())!;
+    const box = (await page.locator('.pane-arrivals__list').boundingBox())!;
     const strip = (await page.locator('.terminal-dashboard').boundingBox())!;
     return Math.round(box.x + box.width - (strip.x + strip.width));
   }).toBe(0);

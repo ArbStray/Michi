@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { ChatNodeState, Project } from '../chatTypes';
 import { homeGreetingText, timeOfDayGreeting } from './homeGreeting';
 import { homeRecentStatus, homeWhen, selectHomeRecent } from './homeRecent';
-import { homeWorkCounts } from './homeWork';
+import { homeConversationCounts, homeWorkCounts } from './homeWork';
 import { workspacesByRecentUse } from './homeWorkspaceOrder';
 
 const at = (y: number, m: number, d: number, h = 0, min = 0) => new Date(y, m - 1, d, h, min).getTime();
@@ -130,7 +130,7 @@ describe('the work strip (Q44)', () => {
         item('michi_done', at(2026, 11, 11, 23)),
         item('cr_merged', NOW),
       ],
-    }, NOW);
+    }, NOW, { running: 2, doneToday: 1 });
     expect(counts).toEqual({ working: 2, waiting: 2, doneToday: 1 });
   });
 });
@@ -159,4 +159,16 @@ describe('the workspace chip order', () => {
     expect(workspacesByRecentUse(projects, nodes, 'active').map((p) => p.id))
       .toEqual(['active', 'viewed', 'new', 'chatted', 'maintained', 'archived']);
   });
+});
+
+it('counts each running or completed conversation once, with completion facts rather than recent activity', () => {
+  const trees = ['run', 'done', 'draft', 'old', 'wait', 'archived'].map(id => ({ id, rootNodeId: id, lastActiveAt: NOW, archivedAt: id === 'archived' ? 1 : undefined }));
+  const projects = [{ id: 'p', trees, edges: [{ id: 'e', source: 'run', target: 'branch', kind: 'branch' }] }] as unknown as Project[];
+  const nodes = {
+    run: node('run', { status: 'streaming' }), branch: node('branch', { status: 'streaming' }),
+    done: node('done', { lastCompletedAt: NOW - 1000 }), draft: node('draft'),
+    old: node('old', { lastCompletedAt: NOW - 86400000 }), wait: node('wait', { lastCompletedAt: NOW - 1000 }),
+    archived: node('archived', { status: 'streaming' }),
+  };
+  expect(homeConversationCounts(projects, nodes, NOW, new Set(['wait']))).toEqual({ running: 1, doneToday: 1 });
 });

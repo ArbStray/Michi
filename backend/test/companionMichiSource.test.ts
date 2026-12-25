@@ -183,6 +183,25 @@ describe('Companion Michi source', () => {
     assert.deepEqual([items.get(card)!.subtype, items.get(card)!.summary], ['michi_done', 'Before I plan:'], 'skipped: it finished');
   });
 
+  test('Today keeps the older unanswered card after a background reply with no card', async () => {
+    seedConversation({ nodeId: 'background-card', workspaceId: 'ws', turns: [
+      { status: 'completed', startedAt: NOW - 2 * HOUR, replyBlocks: [{ id: 'b', kind: 'blocks', blocks: [{ id: 'form', type: 'form', title: 'Trip' }] }] },
+      { status: 'completed', startedAt: NOW - HOUR, reply: 'Background result.', userMetadata: { companionSend: { runId: 'bg', via: 'checkin' } } },
+    ] });
+    const item = byNode((await poll()).drafts).get('background-card');
+    assert.equal(item?.subtype, 'michi_waiting');
+    assert.equal(item?.summary, 'Waiting for your answer: Trip');
+  });
+
+  test('Today keeps an unanswered card after a later turn failed and was seen', async () => {
+    seedConversation({ nodeId: 'card-then-failure', workspaceId: 'ws', turns: [
+      { status: 'completed', startedAt: NOW - 2 * HOUR, replyBlocks: [{ id: 'b', kind: 'blocks', blocks: [{ id: 'form', type: 'form', title: 'Trip' }] }] },
+      { status: 'error', error: 'boom', startedAt: NOW - HOUR, userMetadata: { companionSend: { runId: 'bg', via: 'checkin' } } },
+    ] });
+    viewed('card-then-failure', NOW);
+    assert.equal(byNode((await poll()).drafts).get('card-then-failure')?.summary, 'Waiting for your answer: Trip');
+  });
+
   test('a latest turn agents handed each other that showed the user nothing is neither done nor asking; its card and failure still count', async () => {
     const message = { threadMessage: { fromNodeId: 'peer', fromTitle: 'Peer', hop: 1 } };
     const form = { id: 'cb-form', type: 'form', title: 'Trip', prompt: 'Plan it', fields: [{ key: 'city', label: 'City', type: 'text' }] };

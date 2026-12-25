@@ -8,6 +8,7 @@ import { chatOwner } from './helpers/owners';
 import { botFixture } from './helpers/botTools';
 import { configureRuntimeDeps, __resetRuntimeDeps } from '../src/agents/runtimeDeps';
 import { botModeFeature } from '../src/services/bots/featureGate';
+import { scriptWorkflowsFeature } from '../src/services/workflows/featureGate';
 
 const Type: any = new Proxy({}, { get: () => () => ({}) });
 function piOpts(f: ReturnType<typeof botFixture>): BuildPiToolsOpts {
@@ -60,6 +61,20 @@ test('MCP and Pi offer the same ready Bot tools per layer and keep ordinary chat
       }
     }
     if (!role || role === 'branch') assert.ok(pi.includes('bash'));
+  }
+});
+
+test('save_workflow is available to ordinary MCP and Pi chats only, never Bot layers', () => {
+  scriptWorkflowsFeature.apply({ enableScriptWorkflows: true, enableAgentRuns: true });
+  try {
+    const f = botFixture();
+    for (const role of ['main', 'task', null] as const) {
+      f.setBinding(role ? { ...f.main, role, task: role === 'main' ? null : f.task.ref } : null);
+      assert.equal(!!mcpTools(f).save_workflow, role === null, `MCP ${role}`);
+      assert.equal(buildPiTools(piOpts(f)).some(tool => tool.name === 'save_workflow'), role === null, `Pi ${role}`);
+    }
+  } finally {
+    scriptWorkflowsFeature.apply(null);
   }
 });
 

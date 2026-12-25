@@ -313,6 +313,31 @@ function dialogVarsFor(palette: TerminalPalette): Record<string, string> {
   };
 }
 
+/** The frame's line (--term-pane-line): the palette's line, 54% of it over its surface. */
+function paneLineFor(palette: TerminalPalette): string {
+  const p = PALETTES[palette];
+  return `#${blend(channels(p.line), channels(p.surface), 0.54).map((c) => Math.round(c).toString(16).padStart(2, '0')).join('')}`;
+}
+
+/** How see-through the desktop's user bubble is (bubbleLiftFor). */
+export const BUBBLE_LIFT_ALPHA = 0.16;
+
+/**
+ * The desktop's user bubble (--term-user-bubble-alt): an ink that, laid over
+ * the palette's surface at BUBBLE_LIFT_ALPHA, is its alt, the ground a card
+ * has. See-through instead of alt itself, because an unfocused pane sinks
+ * only its surface (owner 2026-11-17): an opaque alt bubble would stay where
+ * it was, and on the light palettes, whose panes sink toward alt2, end up
+ * lighter than the pane around it. A plain colour for the reason
+ * --term-pane-line is one.
+ */
+function bubbleLiftFor(palette: TerminalPalette): string {
+  const p = PALETTES[palette];
+  const surface = channels(p.surface);
+  const ink = channels(p.alt).map((alt, i) => Math.round(surface[i] + (alt - surface[i]) / BUBBLE_LIFT_ALPHA));
+  return `rgba(${ink.join(', ')}, ${BUBBLE_LIFT_ALPHA})`;
+}
+
 /**
  * Error TEXT colour. On the dark palettes danger reads only 3.1–4.3:1 on
  * bg/surface/alt (Monokai 3.1–3.9, Gruvbox 3.4–4.3) — fine for icons and
@@ -412,12 +437,14 @@ function focusRingFor(palette: TerminalPalette, accent: string): string {
 
 /**
  * An accent fill that carries ink: its fill, its ink and its hover fill for
- * the accent in force. The primary button (`<Button variant="primary">` and
- * Send) reads them, and so does every other one: counts, the other primary
- * buttons, matched words, a switch's knob, a tick, Mantine's filled primary
- * (accentFills.css.test.js keeps the list). Every palette's own accent
- * reads the surface's ink at 4.5:1 or more, so there the fill is the accent
- * under the surface's ink. A picked hue can miss it either way (cyan under Bone's
+ * the accent in force. Everything that wears the accent with ink on it reads
+ * them: counts, a switch that is on, a tick, matched words, the armed key of
+ * the terminal key bar, the chosen option of an accent Segmented, Mantine's
+ * filled primary (accentFills.css.test.js keeps the list), and the primary
+ * button on the phone layout. The desktop's primary button no longer wears
+ * the accent (primaryButtonFor). Every palette's own accent reads the
+ * surface's ink at 4.5:1 or more, so there the fill is the accent under the
+ * surface's ink. A picked hue can miss it either way (cyan under Bone's
  * white ink reads 1.7:1, ink blue under Gruvbox's dark ink 1.6:1), so:
  * - the ink is the surface where it reads 4.5:1 on the hue, else whichever of
  *   the surface and the foreground reads better on it;
@@ -439,6 +466,25 @@ function accentButtonFor(palette: TerminalPalette, accent: string): { bg: string
     fg: `var(--term-${ink})`,
     hover: `color-mix(in srgb, var(--term-accent-btn-bg) 88%, var(--term-${away}))`,
   };
+}
+
+/**
+ * The primary button (`<Button variant="primary">` and the composer's Send):
+ * its fill, its ink and its hover fill (owner 2026-12-23, replacing "the
+ * primary button keeps the accent" of 2026-12-13). The fill is the palette's
+ * text colour and the ink its page colour, the same rule in every palette and
+ * under any picked accent: colour is left to states. Hovering and pressing
+ * step the fill 12% toward the ink, the step the accent and danger buttons
+ * take; the ink still reads on it at 8.7:1 where it is lowest, on Gruvbox
+ * (tokens.test.ts holds it to 4.5:1). Plain colours, not var() or
+ * color-mix(): a dialog and the docked Michi panel restate the grounds, and
+ * the button is the same in both. The phone layout keeps the accent button's
+ * pair for now (index.css).
+ */
+function primaryButtonFor(palette: TerminalPalette): { bg: string; fg: string; hover: string } {
+  const p = PALETTES[palette];
+  const hover = blend(channels(p.fg), channels(p.bg), 0.88);
+  return { bg: p.fg, fg: p.bg, hover: `#${hover.map((c) => Math.round(c).toString(16).padStart(2, '0')).join('')}` };
 }
 
 /** The composer's Stop: fill, ink and hover fill. Running's where the palette's accent is its ink, else the accent button's. */
@@ -469,6 +515,7 @@ export function cssVarsFor(
   const floating = FLOATING_COLORS[palette] ?? null;
   const barGround = floating ? channels(floating.bg) : blend(channels(p.surface), channels(p.fg), 0.92);
   const accentButton = accentButtonFor(palette, accent);
+  const primaryButton = primaryButtonFor(palette);
   return {
     '--term-bg': p.bg,
     '--term-page-bg': p.bg,
@@ -534,6 +581,15 @@ export function cssVarsFor(
     '--map-card-dim': isLight ? '0.62' : '0.74',
     '--term-line': p.line,
     '--term-line-s': p.lineS,
+    // The one line of the docked frame: between panes, left of the browser
+    // dock and round the docked Michi panel (owner 2026-12-23). Worked out
+    // here from the palette's own line and surface, so it is the same colour
+    // inside the panel, whose grounds restate --term-line and --term-surface.
+    '--term-pane-line': paneLineFor(palette),
+    // What I said, on the desktop (owner 2026-12-23): the card's ground,
+    // --term-alt, as a see-through ink, so it still sinks with an unfocused
+    // pane (bubbleLiftFor).
+    '--term-user-bubble-alt': bubbleLiftFor(palette),
     '--term-fg': p.fg,
     '--term-mid': p.mid,
     '--term-muted': p.muted,
@@ -544,10 +600,16 @@ export function cssVarsFor(
     '--term-accent-text': accentTextFor(palette, accent),
     // The one keyboard focus ring (index.css holds its fallback); see focusRingFor.
     '--focus-ring': focusRingFor(palette, accent),
-    // The primary button and Send: fill, ink and hover fill; see accentButtonFor.
+    // An accent fill that carries ink (a count, an on switch, a tick; the phone's
+    // primary button): fill, ink and hover fill; see accentButtonFor.
     '--term-accent-btn-bg': accentButton.bg,
     '--term-accent-btn-fg': accentButton.fg,
     '--term-accent-btn-hover': accentButton.hover,
+    // The primary button and Send: the text colour under the page colour, and
+    // its hover fill (owner 2026-12-23); see primaryButtonFor.
+    '--term-primary-btn-bg': primaryButton.bg,
+    '--term-primary-btn-fg': primaryButton.fg,
+    '--term-primary-btn-hover': primaryButton.hover,
     // Stop: the accent button, except where the accent is the ink (White,
     // Black), where a solid ink square glared beside a running pane; there it
     // fills with running under the surface's ink (TK-Q16).

@@ -8,6 +8,7 @@ import {
   DEFAULT_COMPANION_NAME,
   companionPostRunId,
   failureAttentionCopy,
+  isPersonChatMessage,
   parseThreadMessageSource,
   questionAttentionCopy,
   turnEndAttentionKind,
@@ -85,9 +86,9 @@ import { AttentionWakeFacts } from './attentionWakeFacts';
  * not a completion, as an ask_user question does: whether or not it was on
  * screen, and in a send_to_thread exchange too, since only the user can
  * answer it. It resolves as answered when the user answers or skips them on
- * the card (chatBlockSubmitted: a skip sends nothing), as stale when a new
- * turn starts (the user's own message answers them in the chat; a turn
- * Michi started gives a newer reply, the one a wait is read from), and,
+ * the card (chatBlockSubmitted: a skip sends nothing), as stale when the
+ * user's own message starts a turn (it answers them in the chat; a turn
+ * Michi started leaves them waiting), and,
  * unlike other questions, it outlives a restart while they still wait. It
  * does not expire after `maxAgeMs` either: the sweep checks it against its
  * card, and it expires once the card is abandoned
@@ -517,8 +518,13 @@ export class AttentionService {
         remember(this.runningTurns, nodeId, turnId);
         this.noteThreadMessage(nodeId, turnId, event.data.userMetadata);
         // A new turn makes the previous turn's attention stale; it will report its own outcome.
+        // A card still waits through a turn the user did not start.
         const active = this.active.get(nodeKey(nodeId));
-        if (active) this.resolveRecord(active, 'stale');
+        if (active) {
+          const background = event.data.selfInitiated || !isPersonChatMessage(event.data.userMetadata);
+          const ask = background && blockWaitReplyOf(active.fact) !== null ? this.repository.chatBlockAsk(active.ownerUserId, nodeId) : null;
+          if (!ask?.waiting || blockWaitReplyOf(active.fact) !== ask.messageId) this.resolveRecord(active, 'stale');
+        }
         return;
       }
       case CHAT_STREAM_EVENTS.permissionRequest: {
@@ -576,9 +582,8 @@ export class AttentionService {
         this.proposeNodeFact(nodeId, turnId, (facts) => {
           // Only this turn's own completion counts. A silent collaboration turn counts none.
           const counted = facts.lastCompletedTurnId === turnId;
-          // Its chat blocks wait on the user: a question, seen or not, hand-off or not, silent or
-          // not (see the header). Uncounted, the reply asking must be this turn's own.
-          const asked = this.chatBlockQuestion(nodeId, facts, counted ? undefined : turnId);
+          // A card still waiting is a question, seen or not, hand-off or not, silent or not (see the header).
+          const asked = this.chatBlockQuestion(nodeId, facts);
           if (asked) return asked;
           if (!counted) return null;
           // A completion only until a focused window saw it.
@@ -613,13 +618,13 @@ export class AttentionService {
   }
 
   /**
-   * The question a reply's chat blocks ask while one still waits on the user;
-   * null when none does. With `ofTurn`, only that turn's reply asks.
+   * The question chat blocks ask while one still waits on the user
+   * (chatBlockAsk); null when none does. Those of a turn that failed
+   * (`failedTurnId`) ask nothing.
    */
-  private chatBlockQuestion(nodeId: string, facts: NodeAttentionFacts, ofTurn?: string): NodeFactSpec | null {
+  private chatBlockQuestion(nodeId: string, facts: NodeAttentionFacts, failedTurnId?: string): NodeFactSpec | null {
     const ask = this.repository.chatBlockAsk(facts.ownerUserId, nodeId);
-    if (!ask?.waiting) return null;
-    if (ofTurn !== undefined && this.repository.turnReplyId(ofTurn) !== ask.messageId) return null;
+    if (!ask?.waiting || (failedTurnId && ask.turnId === failedTurnId) || this.clock.now() - ask.at > CHAT_BLOCK_WAIT_MAX_AGE_MS) return null;
     return {
       fact: blockWaitFact(ask.messageId),
       kind: 'needs_input',
@@ -629,7 +634,8 @@ export class AttentionService {
   }
 
   private proposeFailure(nodeId: string, turnId: string, message: string): void {
-    this.proposeNodeFact(nodeId, turnId, (facts) => ({
+    // A card still waiting keeps the conversation's record: a later turn's failure must not take it.
+    this.proposeNodeFact(nodeId, turnId, (facts) => this.chatBlockQuestion(nodeId, facts, turnId) ?? ({
       fact: `failed:${encodeURIComponent(turnId)}`,
       kind: 'failed',
       reason: 'error',
@@ -972,6 +978,10 @@ export class AttentionService {
       const ask = this.repository.chatBlockAsk(active.ownerUserId, event.nodeId);
       if (ask?.messageId === event.messageId && ask.waiting) return;
       this.resolveRecord(active, 'answered');
+      if (ask?.waiting) {
+        const turnId = this.latestTurn.get(event.nodeId) ?? this.repository.nodeFacts(event.nodeId)?.lastCompletedTurnId;
+        if (turnId) this.proposeNodeFact(event.nodeId, turnId, (facts) => this.chatBlockQuestion(event.nodeId, facts));
+      }
     } catch (error) {
       this.onError('attention could not apply a chat block answer', error);
     }
@@ -1399,13 +1409,14 @@ export class AttentionService {
         if (active && seenWhenShown(active)) this.resolveRecord(active, 'seen');
         return;
       }
-      const result = this.repository.insertReplacing(record);
+      // A card's question that another record took the place of comes back while the card waits.
+      const result = this.repository.insertReplacing(record, blockWaitReplyOf(record.fact) !== null);
       if (!result) return;
       this.active.set(record.key, result.created);
       if (result.superseded) this.feed.publishResolved(record.ownerUserId, toAttentionResolved(result.superseded));
       this.feed.publishNotification(record.ownerUserId, toAttentionNotification(result.created));
       announced = this.desktopAccepts(result.created);
-      this.wakeDesktopFor(result.created);
+      if (result.created.claimedByWindowId === null) this.wakeDesktopFor(result.created);
     } catch (error) {
       this.onError('attention could not decide a notification', error);
     } finally {

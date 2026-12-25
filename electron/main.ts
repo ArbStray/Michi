@@ -34,6 +34,7 @@ import { remoteAuthenticationProcess } from './remoteAuthentication';
 import { SIGN_IN_COMMANDS } from './remoteCredentials';
 import {
   appBundlePath,
+  BACKEND_NODE_ARGS,
   buildServiceLaunchSpec,
   desktopBackendEnv,
   expectedServerId,
@@ -1012,6 +1013,7 @@ async function forkBackend(): Promise<number | null> {
   startupMark('backend_fork_start', { entry, port });
   backendChild = fork(entry, [], {
     env,
+    execArgv: BACKEND_NODE_ARGS,
     silent: false,
     stdio: 'inherit',
   });
@@ -2515,6 +2517,17 @@ if (disabledFeatures.length > 0) {
   app.commandLine.appendSwitch('disable-features', value);
   elog('INFO', 'boot', 'disabled Chromium features', { features: value });
 }
+
+// The GPU process keeps images that left the screen as textures for 25 s, up to
+// 256 MB by default: a few large screenshots per conversation fill that while
+// browsing. Images on screen count too but are never dropped; one that comes
+// back after it went is uploaded again.
+app.commandLine.appendSwitch('force-gpu-mem-discardable-limit-mb', '64');
+
+// V8 grows the page's new space to 2 x 32 MB while Michi starts and keeps it.
+// A small one is collected before it fills: ~35 MB less from the first screen
+// on, and no more CPU while browsing or streaming.
+app.commandLine.appendSwitch('js-flags', '--max-semi-space-size=4');
 
 // Single-instance lock: when `michi` (CLI) and Spotlight both launch the same
 // bundle, the second invocation should activate the existing window instead

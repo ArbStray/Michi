@@ -90,14 +90,15 @@ export function buildTree(
  * Collect all nodeIds reachable from `rootId` via outgoing branch edges,
  * excluding `rootId` itself. Merge edges are ignored so deleting a
  * merge node doesn't cascade-delete its sources (and vice versa).
- * Cycle-safe.
+ * Cycle-safe. `childrenOf`, when given, is the table for these same edges and
+ * `isAlive`, for a caller that walks many trees over them.
  */
 export function descendants(
   rootId: string,
   edges: readonly TreeEdge[],
   isAlive?: NodeAlive,
+  childrenOf: ReadonlyMap<string, readonly string[]> = buildBranchChildrenOf(edges, isAlive),
 ): Set<string> {
-  const childrenOf = buildBranchChildrenOf(edges, isAlive);
   const out = new Set<string>();
   const stack = [...(childrenOf.get(rootId) ?? [])];
   while (stack.length > 0) {

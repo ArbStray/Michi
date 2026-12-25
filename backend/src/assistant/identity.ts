@@ -5,7 +5,7 @@
  */
 
 import { isAssistantWorkspaceSettings, isCheckinNodeId, isSystemWorkspaceSettings } from 'michi-shared';
-import { getDb } from '../services/db';
+import { getDb, prepareCached } from '../services/db';
 import { getNode, getWorkspace, type WorkspaceRow } from '../services/dbRepository';
 import type { AssistantPurpose } from './policy';
 
@@ -31,24 +31,29 @@ const CHECKIN_PURPOSE_RECORDS: ReadonlySet<string> = new Set(['checkin', 'compan
 export function assistantPurposeOf(nodeId: string | null | undefined): AssistantPurpose {
   if (!nodeId) return 'main';
   if (isCheckinNodeId(nodeId)) return 'checkin';
-  const row = getDb().prepare('SELECT value FROM meta WHERE key = ?').get(assistantPurposeKey(nodeId)) as { value: string } | undefined;
+  const row = prepareCached('SELECT value FROM meta WHERE key = ?').get(assistantPurposeKey(nodeId)) as { value: string } | undefined;
   return row && CHECKIN_PURPOSE_RECORDS.has(row.value) ? 'checkin' : 'main';
 }
 
-/** Whether assistantPurposeOf is 'checkin' for any of these nodes, reading their records in one query per 500. */
-export function anyCheckinNode(nodeIds: Iterable<string>): boolean {
-  const keys: string[] = [];
+/** Those of these nodes assistantPurposeOf is 'checkin' for, their records read in one query. */
+export function checkinNodesAmong(nodeIds: Iterable<string>): Set<string> {
+  const checkins = new Set<string>();
+  const unnamed = new Map<string, string>();
   for (const nodeId of nodeIds) {
     if (!nodeId) continue;
-    if (isCheckinNodeId(nodeId)) return true;
-    keys.push(assistantPurposeKey(nodeId));
+    if (isCheckinNodeId(nodeId)) checkins.add(nodeId);
+    else unnamed.set(assistantPurposeKey(nodeId), nodeId);
   }
-  for (let start = 0; start < keys.length; start += 500) {
-    const chunk = keys.slice(start, start + 500);
-    const rows = getDb().prepare(`SELECT value FROM meta WHERE key IN (${chunk.map(() => '?').join(',')})`).all(...chunk) as Array<{ value: string }>;
-    if (rows.some((row) => CHECKIN_PURPOSE_RECORDS.has(row.value))) return true;
-  }
-  return false;
+  if (unnamed.size === 0) return checkins;
+  const rows = prepareCached('SELECT key, value FROM meta WHERE key IN (SELECT value FROM json_each(?))')
+    .all(JSON.stringify([...unnamed.keys()])) as Array<{ key: string; value: string }>;
+  for (const row of rows) if (CHECKIN_PURPOSE_RECORDS.has(row.value)) checkins.add(unnamed.get(row.key)!);
+  return checkins;
+}
+
+/** Whether assistantPurposeOf is 'checkin' for any of these nodes. */
+export function anyCheckinNode(nodeIds: Iterable<string>): boolean {
+  return checkinNodesAmong(nodeIds).size > 0;
 }
 
 /**

@@ -139,14 +139,14 @@ export function RowKebab({
         className="ws-action-btn"
         style={{ margin: -3 }}
       >
-        <MoreIcon size="lg" />
+        <MoreIcon />
       </button>
       </HoverTip>
     </span>
   );
 }
 
-/** Bracketed uppercase tag used for status labels. */
+/** Bordered tag used for status labels, in its state's colour; the phone sets it in caps (mobile.css). */
 export function Tag({
   color = 'var(--term-mid)',
   bg = 'transparent',
@@ -160,6 +160,7 @@ export function Tag({
 }) {
   return (
     <span
+      className="t-tag"
       style={{
         fontFamily: 'var(--ui-font)',
         fontSize: 'var(--fs-xs)',
@@ -168,8 +169,6 @@ export function Tag({
         color,
         background: bg,
         fontWeight: strong ? 700 : 500,
-        letterSpacing: 'var(--ls-wide)',
-        textTransform: 'uppercase',
       }}
     >
       {children}

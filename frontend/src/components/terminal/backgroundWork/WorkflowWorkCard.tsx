@@ -31,6 +31,7 @@ import {
   workflowApprovalsHeading, workflowChipOf, workflowElapsedLabel, workflowNodeActivity, workflowRuntimes, workflowStartedByLabel, workflowTokensLabel,
 } from '../workflows/workflowPresentation';
 import { RuntimeDot, RuntimeNames, runtimeName } from '../workflows/RuntimeDot';
+import { useApprovalArm } from '../approvalArm';
 import { ToolApprovalButtons, toolApprovalChoices } from '../workflows/WorkflowApprovals';
 import { WorktreeChanges } from '../workflows/WorktreeChanges';
 import { WorkflowSaveRow } from '../workflows/WorkflowSaveRow';
@@ -131,6 +132,7 @@ function optionVariant(kind: string | undefined, primary: boolean): 'reject' | '
 function CardApproval({ run, approval, busy, onAnswer }: { run: WorkflowRunDtoV1; approval: WorkflowApprovalDto; busy: boolean; onAnswer?: (approvalId: string, optionId: string) => void }) {
   const source = workflowApprovalSource(run, approval);
   const toolChoices = toolApprovalChoices(approval);
+  const mayAnswer = useApprovalArm(approval.id);
   return (
     <div role="group" aria-label={`${approval.kind === 'question' ? 'Answer needed' : approval.kind && approval.kind !== 'tool' ? 'Decision needed' : 'Approval needed'}: ${approval.title}`}
       data-testid="workflow-approval" data-kind={approval.kind ?? 'tool'} style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 }}>
@@ -151,7 +153,7 @@ function CardApproval({ run, approval, busy, onAnswer }: { run: WorkflowRunDtoV1
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
           {toolChoices ? <ToolApprovalButtons approvalId={approval.id} choices={toolChoices} busy={busy} onAnswer={onAnswer} /> : approval.options.map((option, index) => (
             <button key={option.optionId} type="button" disabled={busy} className="workflow-card-btn" data-variant={optionVariant(option.kind, index === 0)}
-              onClick={() => onAnswer(approval.id, option.optionId)}>
+              onClick={(event) => { if (mayAnswer(event)) onAnswer(approval.id, option.optionId); }}>
               {option.name}
             </button>
           ))}

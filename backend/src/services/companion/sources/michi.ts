@@ -38,12 +38,13 @@
  * conversations stand, for worker reports).
  */
 
-import { COMPANION_LIMITS, TURN_ENDED_EARLY, isAssistantWorkspaceSettings, isSystemWorkspaceSettings, type CompanionSettings, type CompanionTarget } from 'michi-shared';
+import { COMPANION_LIMITS, TURN_ENDED_EARLY, isAssistantWorkspaceSettings, isSystemWorkspaceSettings, storedFinalAnswerText, type CompanionSettings, type CompanionTarget } from 'michi-shared';
 import { LOCAL_AGENT_OWNER_ID } from '../../agentOwner';
 import { silentCollaborationTurnSql } from '../../collaborationTurnSql';
 import { getDb } from '../../db';
 import { notTemporaryChatSql } from '../../memory/temporaryChat';
-import { CHAT_BLOCK_WAIT_MAX_AGE_MS, chatBlockAsk, chatBlockWaitSummary, replyShowsCardSql, type ChatBlockAsk } from '../../pages/chatBlockWait';
+import { CHAT_BLOCK_WAIT_MAX_AGE_MS, PERSON_MESSAGE_SQL, chatBlockAsk, chatBlockWaitSummary, conversationShowsCardSql, type ChatBlockAsk } from '../../pages/chatBlockWait';
+import { getAssistantMessage } from '../../repository/messages';
 import { failureSettled, lastQuestion, serverLiveWait, STALLED_AFTER_MS, type HomeLiveWaitReader } from '../../pages/homeSections';
 import { pendingWakeSql } from '../../wakes/wakeStore';
 import { stableHash } from '../observations';
@@ -134,10 +135,10 @@ const CONVERSATION_SELECT = `SELECT t.turn_id,n.id AS node_id,n.workspace_id,n.t
       w.name AS workspace_name,w.settings AS workspace_settings,
       t.status AS turn_status,t.stop_reason,substr(t.error,1,400) AS error,t.started_at,t.updated_at,t.completed_at,
       a.id AS reply_id,substr(a.content,1,400) AS reply_head,substr(rtrim(COALESCE(a.content,'')),-800) AS reply_tail,
-      ${TRAILING_QUESTION_SQL} AS asks,${replyShowsCardSql('a')} AS shows_card,
+      ${TRAILING_QUESTION_SQL} AS asks,${conversationShowsCardSql('n')} AS shows_card,
       ${silentCollaborationTurnSql({ turn: 't', input: 'um', node: 'n' })} AS silent,
       EXISTS(SELECT 1 FROM messages r WHERE r.node_id=n.id AND r.role='user' AND r.id IS NOT t.user_message_id
-        AND r.created_at>COALESCE(t.completed_at,t.updated_at)) AS replied,
+        AND r.created_at>COALESCE(t.completed_at,t.updated_at) AND ${PERSON_MESSAGE_SQL.replaceAll('metadata', 'r.metadata')}) AS replied,
       ${pendingWakeSql('n')} AS wake_pending
     FROM nodes n JOIN workspaces w ON w.id=n.workspace_id
     LEFT JOIN trees tr ON tr.id=n.tree_id
@@ -158,7 +159,7 @@ const CONVERSATION_SELECT = `SELECT t.turn_id,n.id AS node_id,n.workspace_id,n.t
 export function candidateRows(owner: string, now: number): ConversationRow[] {
   const sql = `${CONVERSATION_SELECT}
       AND COALESCE(t.completed_at,t.updated_at,t.started_at)>=?
-      AND (t.status IN ('active','error') OR (t.status='completed' AND (t.completed_at>? OR ${TRAILING_QUESTION_SQL} OR ${replyShowsCardSql('a')})))`;
+      AND (t.status IN ('active','error') OR (t.status='completed' AND (t.completed_at>? OR ${TRAILING_QUESTION_SQL} OR ${conversationShowsCardSql('n')})))`;
   return withBlockAsks(owner, getDb().prepare(sql).all(...ownerParams(owner), now - MICHI_ABANDONED_AFTER_MS, now - MICHI_DONE_WINDOW_MS) as unknown as ConversationRow[]);
 }
 
@@ -168,10 +169,24 @@ function rowsForNodes(owner: string, nodeIds: readonly string[]): ConversationRo
     .all(...ownerParams(owner), ...nodeIds) as unknown as ConversationRow[]);
 }
 
-/** The rows, each completed reply that shows a card with what it asks, read on the reader's thread. */
+/** The rows, each with what its cards ask and, when it is news, what its reply concluded, read on the reader's thread. */
 function withBlockAsks(owner: string, rows: ConversationRow[]): ConversationRow[] {
-  for (const row of rows) if (row.turn_status === 'completed' && row.shows_card) row.block_ask = chatBlockAsk(owner, row.node_id);
+  for (const row of rows) {
+    if (row.shows_card) row.block_ask = chatBlockAsk(owner, row.node_id);
+    // A reply's tool calls can be a megabyte: only the few that show as done are read.
+    const message = row.reply_id && finishedUnseen(row) ? getAssistantMessage(row.node_id, row.reply_id) : null;
+    if (message) row.reply_head = storedFinalAnswerText(message.content, message.blocks ?? null, message.tool_calls ?? null).slice(0, 400);
+  }
   return rows;
+}
+
+/**
+ * Completed, not answered since, and not on screen since it finished.
+ * A silent collaboration turn is no news (collaborationTurnSql.ts), and a chat still owed a wake is not done yet.
+ */
+function finishedUnseen(row: ConversationRow): row is ConversationRow & { completed_at: number } {
+  return row.turn_status === 'completed' && !row.replied && !row.silent && !row.wake_pending && row.completed_at !== null
+    && !(row.viewed_at !== null && row.viewed_at >= row.completed_at);
 }
 
 /** Settings JSON of a workspace an agent may read: not a hidden system one, "Let AI navigate this workspace" not off. */
@@ -201,25 +216,29 @@ function conversationTitle(row: Pick<ConversationRow, 'title' | 'first_user'>): 
 type WaitKind = 'approval' | 'question' | 'asked' | 'block' | 'failed' | 'interrupted';
 
 /** Why a conversation waits on the user, and since when; null when it does not. */
-function waitOf(row: ConversationRow, live: HomeLiveWaitReader): { kind: WaitKind; summary: string; at: number } | null {
+function waitOf(row: ConversationRow, live: HomeLiveWaitReader): { kind: WaitKind; summary: string; at: number; ask?: ChatBlockAsk } | null {
   if (row.turn_status === 'active') {
     const wait = live(row.node_id);
-    if (!wait) return null;
-    const at = row.updated_at ?? row.started_at ?? row.node_created_at;
-    const text = oneLine(wait.text, SUMMARY_MAX - 30);
-    if (wait.kind === 'approval') return { kind: 'approval', summary: text ? `Waiting for your approval: ${text}` : 'Waiting for your approval', at };
-    return { kind: 'question', summary: text ? `Asked: ${text}` : 'Waiting for your answer', at };
+    if (wait) {
+      const at = row.updated_at ?? row.started_at ?? row.node_created_at;
+      const text = oneLine(wait.text, SUMMARY_MAX - 30);
+      if (wait.kind === 'approval') return { kind: 'approval', summary: text ? `Waiting for your approval: ${text}` : 'Waiting for your approval', at };
+      return { kind: 'question', summary: text ? `Asked: ${text}` : 'Waiting for your answer', at };
+    }
   }
   if (row.replied) return null;
   const at = row.completed_at ?? row.updated_at ?? row.started_at ?? row.node_created_at;
+  // As the Spaces Home reads it: a reply with chat blocks asks through them, whatever its stored text ends with.
+  // One still running or that failed asks nothing yet; a card of an earlier reply still does.
+  const ask = row.block_ask;
+  const own = ask?.messageId === row.reply_id;
+  if (ask?.waiting && (!own || row.turn_status === 'completed')) return { kind: 'block', summary: oneLine(chatBlockWaitSummary(ask.waiting), SUMMARY_MAX), at: own ? at : ask.at, ask };
+  if (ask && own && row.turn_status === 'completed') return null;
   if (row.turn_status === 'error') {
     if (row.error === 'backend_restarted') return { kind: 'interrupted', summary: 'Interrupted: Michi stopped while it was running', at };
     const line = firstLine(row.error);
     return { kind: 'failed', summary: line ? oneLine(`Failed: ${line}`, SUMMARY_MAX) : 'Failed', at };
   }
-  // As the Spaces Home reads it: a reply with chat blocks asks through them, whatever its stored text ends with.
-  const ask = row.turn_status === 'completed' ? row.block_ask : null;
-  if (ask) return ask.waiting ? { kind: 'block', summary: oneLine(chatBlockWaitSummary(ask.waiting), SUMMARY_MAX), at } : null;
   // A silent collaboration turn's reply went to another thread: its question is not the user's.
   if (row.turn_status === 'completed' && row.asks && !row.silent) {
     const question = lastQuestion(row.reply_tail ?? '');
@@ -635,7 +654,7 @@ function focusSnapshot(owner: string, live: HomeLiveWaitReader, now: number): Co
     .map((row): CompanionFocusEntry => {
       const wait = waitOf(row, live);
       // A failure the user has seen since no longer waits, as in the feed.
-      const state: CompanionFocusEntry['state'] = wait && !failureSettled(row, wait.at, now) ? 'waiting' : row.turn_status === 'active' ? 'running' : 'idle';
+      const state: CompanionFocusEntry['state'] = wait && !failureSettled(row, wait, now) ? 'waiting' : row.turn_status === 'active' ? 'running' : 'idle';
       return {
         workspaceId: row.workspace_id,
         workspaceName: oneLine(row.workspace_name, 80),
@@ -765,15 +784,13 @@ class MichiSource implements CompanionMichiSource {
       delegated: false,
     };
     const wait = waitOf(row, this.live);
-    if (wait) {
-      if (now - wait.at > MICHI_ABANDONED_AFTER_MS || failureSettled(row, wait.at, now)) return null;
+    if (wait && !(wait.ask && now - wait.at > MICHI_ABANDONED_AFTER_MS)) {
+      if (now - wait.at > MICHI_ABANDONED_AFTER_MS || failureSettled(row, wait, now)) return null;
+      // A card of an earlier reply is that turn's: the turns after it do not make it news again.
+      if (wait.ask) Object.assign(base, { turnId: wait.ask.turnId ?? row.turn_id, replyId: wait.ask.messageId });
       return { ...base, section: now - wait.at >= STALLED_AFTER_MS ? 'stalled' : 'waiting', summary: wait.summary, at: wait.at, wait: wait.kind };
     }
-    // Done: completed in the window, not answered since, and not on screen since it finished.
-    // A silent collaboration turn is no news (collaborationTurnSql.ts), and a chat still owed a wake is not done yet.
-    if (row.turn_status !== 'completed' || row.replied || row.silent || row.wake_pending || row.completed_at === null) return null;
-    if (now - row.completed_at > MICHI_DONE_WINDOW_MS) return null;
-    if (row.viewed_at !== null && row.viewed_at >= row.completed_at) return null;
+    if (!finishedUnseen(row) || now - row.completed_at > MICHI_DONE_WINDOW_MS) return null;
     const early = row.stop_reason ? ENDED_EARLY[row.stop_reason] : undefined;
     return { ...base, section: 'done', summary: early ?? firstLine(row.reply_head), at: row.completed_at, wait: null };
   }

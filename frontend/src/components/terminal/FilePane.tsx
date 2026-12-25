@@ -18,6 +18,8 @@ import { usePaneViewState, type FileReadingPosition } from './PaneViewState';
 import { isLocalProject, LOCAL_BACKEND_CONNECTION_ID } from '../../config/backendConnections';
 import { createFileReadSnapshot, isFileFeedbackTargetValid, type FileFeedbackTarget, type FileReadSnapshot } from '../../state/fileFeedback';
 import type { ChatNodeState } from '../../state/chatTypes';
+import type { BranchModelSelection } from 'michi-shared';
+import { resolveNodeBinding } from '../../state/nodeBindingResolution';
 import { findTreeIdForNode } from '../../state/tree';
 import './FilePane.css';
 
@@ -128,7 +130,7 @@ export default function FilePane({ item, standalone = false, preview, onViewMode
   const { projects } = useChatProjects();
   const { focusPane, activateTree, updatePaneItem, createChildChat, createThread, sendMessage, addPendingComment } = useChatActions();
   // Keep destination choices current when threads are deleted or archived.
-  useChatStore();
+  const { agentStatus, agentStatusConnectionId } = useChatStore();
   const nodeStore = useContext(ChatNodeStoreContext)!;
   const project = projects.find((candidate) => candidate.id === item.projectId);
   const { style: shellStyle, recede, surface } = usePaneShellStyle(item.id, { dim: !standalone });

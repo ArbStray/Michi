@@ -42,6 +42,7 @@ import {
   type OutcomeIcon,
   type SubagentToolInfo,
 } from './toolCallGrouping';
+import { namesAnotherMachine } from './toolCallGrouping/toolMemo';
 import { LineDrawerBody, LineGlyphSwap, LineSwap, useLineDrawer } from './agentBlockMotion';
 import { CopyFeedbackGlyph } from './CopyFeedbackGlyph';
 import { FindHiddenContext, type FindProbe } from './findFolds';
@@ -70,6 +71,7 @@ import {
   SubagentIcon,
   TurningChevronRightIcon,
   type IconComponent,
+  type IconSize,
 } from './icons';
 import './AgentLineBlocks.css';
 
@@ -194,20 +196,20 @@ const ICONS: Record<Exclude<LineGlyph, 'spin'>, IconComponent> = {
   wait: HandIcon,
 };
 
-function Glyph({ name }: { name: LineGlyph }) {
+function Glyph({ name, size = 'lg' }: { name: LineGlyph; size?: IconSize }) {
   if (name === 'spin') {
-    return <SpinnerIcon size="lg" variant="line" className="agent-line-spin" data-spinner="spinning" />;
+    return <SpinnerIcon size={size} variant="line" className="agent-line-spin" data-spinner="spinning" />;
   }
   const tone = name === 'fail' ? ' is-fail' : name === 'wait' ? ' is-wait' : '';
   const Icon = ICONS[name];
-  return <Icon size="lg" className={`agent-line__svg${tone}`} />;
+  return <Icon size={size} className={`agent-line__svg${tone}`} />;
 }
 
 /** The hanging icon slot: kinds scale in and out, and a failure arriving shakes it once. */
-function LineIcon({ name }: { name: LineGlyph }) {
+function LineIcon({ name, size }: { name: LineGlyph; size?: IconSize }) {
   return (
     <LineGlyphSwap glyph={name} shake={name === 'fail'} className="agent-line__ico" layerClassName="agent-line__glyph">
-      <Glyph name={name} />
+      <Glyph name={name} size={size} />
     </LineGlyphSwap>
   );
 }
@@ -226,6 +228,7 @@ type RestKind = 'record' | 'error' | 'cmd' | 'thought';
 
 interface LineView {
   icon: LineGlyph;
+  iconSize?: IconSize;
   lead: string;
   /** Lead content when it differs from `lead` (a spoken duration inside it). */
   leadNode?: React.ReactNode;
@@ -261,6 +264,22 @@ function watchFonts(): void {
   document.fonts.addEventListener?.('loadingdone', refitAll);
 }
 
+let ruler: CanvasRenderingContext2D | null = null;
+/**
+ * Text widths in `el`'s font, from a canvas: measuring in the page writes a
+ * probe and reads it back, a style and layout pass of the transcript for
+ * every phrase tried in every line of an opened conversation.
+ */
+function textWidthIn(el: HTMLElement): (text: string) => number {
+  ruler ??= document.createElement('canvas').getContext('2d');
+  const pen = ruler;
+  if (!pen) return () => 0;
+  const { fontStyle, fontWeight, fontSize, fontFamily, letterSpacing } = getComputedStyle(el);
+  pen.font = `${fontStyle} ${fontWeight} ${fontSize} ${fontFamily}`;
+  pen.letterSpacing = letterSpacing === 'normal' ? '0px' : letterSpacing;
+  return (text) => pen.measureText(text).width;
+}
+
 /**
  * A run's settled sentence, fitted to its line: phrases that don't fit are
  * dropped whole (lowest rank first, see capPhrases) and counted into "+N",
@@ -268,13 +287,11 @@ function watchFonts(): void {
  * accessible name is every phrase.
  *
  * A fit is kept with the words, width and fonts it was made for, and skipped
- * while all three hold: measuring writes the probe and reads it back, a
- * layout pass each time, and the effect runs again whenever the transcript
+ * while all three hold: the effect runs again whenever the transcript
  * reappears (a pane remounting, the Conversations page showing again).
  */
 function FitSentence({ phrases, dropped, full }: { phrases: readonly OutcomePhrase[]; dropped: number; full: string }) {
   const ref = useRef<HTMLSpanElement | null>(null);
-  const measureRef = useRef<HTMLSpanElement | null>(null);
   const [shown, setShown] = useState(() => ({ text: sentenceOf(phrases), extra: dropped }));
   const fittedRef = useRef<{ key: string; width: number; fonts: number } | null>(null);
   // The summary is rebuilt each render; refit only when its words change.
@@ -284,9 +301,8 @@ function FitSentence({ phrases, dropped, full }: { phrases: readonly OutcomePhra
   useLayoutEffect(() => {
     const phrases = phrasesRef.current;
     const el = ref.current;
-    const probe = measureRef.current;
     const host = el?.closest('.agent-line__lead') as HTMLElement | null;
-    if (!el || !probe || !host) return undefined;
+    if (!el || !host) return undefined;
     const fitKey = `${dropped}\u0001${key}`;
     const fit = () => {
       const avail = host.clientWidth;
@@ -296,9 +312,10 @@ function FitSentence({ phrases, dropped, full }: { phrases: readonly OutcomePhra
       let kept = [...phrases];
       let extra = dropped;
       let text = sentenceOf(kept);
-      const width = (t: string, n: number) => { probe.textContent = n > 0 ? `${t}\u00A0+${n}` : t; return probe.getBoundingClientRect().width; };
       // jsdom and hidden panes report 0: leave the capped sentence as is.
       if (avail > 0) {
+        const measure = textWidthIn(el);
+        const width = (t: string, n: number) => measure(n > 0 ? `${t}\u00A0+${n}` : t);
         while (kept.length > 1 && width(text, extra) > avail) {
           kept = capPhrases(kept, kept.length - 1).kept;
           extra += 1;
@@ -307,7 +324,6 @@ function FitSentence({ phrases, dropped, full }: { phrases: readonly OutcomePhra
         const short = kept.length === 1 ? kept[0].short : undefined;
         if (short && width(text, extra) > avail) text = short;
       }
-      probe.textContent = '';
       setShown((prev) => (prev.text === text && prev.extra === extra ? prev : { text, extra }));
     };
     fit();
@@ -327,7 +343,6 @@ function FitSentence({ phrases, dropped, full }: { phrases: readonly OutcomePhra
       <span aria-hidden className="agent-line__fit">{shown.text}</span>
       {shown.extra > 0 && <span aria-hidden className="agent-line__plus">{`\u00A0+${shown.extra}`}</span>}
       <span className="sr-only">{full}</span>
-      <span ref={measureRef} className="agent-line__measure" aria-hidden />
     </span>
   );
 }
@@ -351,7 +366,7 @@ function LineRow({ view, live, step, expanded, controls, onToggle, groupHeader }
   const verbatim = restKind === 'cmd' || restKind === 'error';
   const content = (
     <>
-      <LineIcon name={view.icon} />
+      <LineIcon name={view.icon} size={view.iconSize} />
       <span className="agent-line__txt">
         <LineSwap k={view.lead} className={`agent-line__lead${view.sentence ? ' is-sentence' : ''}`} layerClassName="agent-line__layer">
           {view.sentence ? <FitSentence {...view.sentence} /> : view.leadNode ?? view.lead}
@@ -571,7 +586,7 @@ const LineStep = React.memo(function LineStep({ tool, recovered, clockKey }: { t
   const pathRoots = useContext(ToolPathRootsContext);
   const step = stepView(tool, recovered, pathRoots);
   const hasPayload = !!(tool.inputJson || tool.output || tool.hasOutput);
-  const drawer = useLineDrawer();
+  const drawer = useLineDrawer(`step ${tool.id}`);
   const bodyId = useId();
   const { age } = useRunClock(running && !waiting, tool.startedAt, clockKey);
   const durMs = toolDurationMs(tool);
@@ -724,7 +739,7 @@ function AgentStack({ lines }: { lines: readonly AgentLineProps[] }) {
   const failed = sorted.filter((item) => item.tone === 'failed');
   const started = sorted.filter((item) => item.tone === 'started').length;
   const done = lines.length - running - failed.length - started;
-  const drawer = useLineDrawer();
+  const drawer = useLineDrawer(`agents ${lines[0]?.key}`);
   const bodyId = useId();
   // Opened or closed once, the line stops showing failures on its own.
   const [touched, setTouched] = useState(false);
@@ -839,13 +854,17 @@ export function LineRun({
   const pathRoots = useContext(ToolPathRootsContext);
   const clockKey = turn?.clockKey;
   const tools = useMemo(() => items.flatMap((i) => (i.kind === 'tool' ? [i.tool] : [])), [items]);
-  const ownRecoveries = useMemo(() => (turn ? null : findRecoveries(tools)), [turn, tools]);
-  const recovered = turn?.recovered ?? ownRecoveries ?? new Map<string, string>();
+  const recovered = useMemo(() => turn?.recovered ?? findRecoveries(tools), [turn, tools]);
   const textItems = items.filter((i): i is Extract<LineRunItem, { kind: 'text' }> => i.kind === 'text');
   const thoughtText = textItems.map((i) => i.text).join('\n\n');
   const thoughtOnly = tools.length === 0;
+  // A settled run's sentence: the same until its calls or their recoveries change.
+  const settledOutcome = useMemo(
+    () => (live || thoughtOnly || tools.some(namesAnotherMachine) ? null : summarizeOutcome(tools, recovered)),
+    [live, thoughtOnly, tools, recovered],
+  );
   const single = tools.length === 1 && textItems.length === 0 && !delegationToolInfo(tools[0], subagents);
-  const drawer = useLineDrawer();
+  const drawer = useLineDrawer(tools[0] && `run ${tools[0].id}`);
   const bodyId = useId();
   // Its text items are thoughts, which find does not search: only its calls may hold a hit.
   const findProbe: FindProbe = (query) => tools.some(query.tool);
@@ -921,7 +940,7 @@ export function LineRun({
       restKind: 'thought',
     };
   } else {
-    const outcome = summarizeOutcome(tools, recovered);
+    const outcome = settledOutcome ?? summarizeOutcome(tools, recovered);
     // The window's own line (MetaChatDecorations.workLine) in place of the generic lead.
     const own = workLine?.(tools) ?? null;
     const spanMs = durationMs ?? (single ? toolDurationMs(tools[0]) : toolSpanMs(tools));
@@ -1212,7 +1231,10 @@ function turnedAwayFrag(outcome: ReturnType<typeof summarizeOutcome>, named: boo
  * prose it folded, failures apart. Opening it shows the work as it rendered
  * while the turn ran, hung under the row's icon and a step quieter.
  */
-export function LineWorkFold({ tools, notes, durationMs, subagents, find, children }: {
+export function LineWorkFold({ tools, notes, durationMs, subagents, find, foldKey, startOpen, children }: {
+  /** See useLineDrawer. */
+  foldKey?: string;
+  startOpen?: () => boolean;
   tools: readonly ToolCallState[];
   notes: number;
   durationMs?: number;
@@ -1223,7 +1245,7 @@ export function LineWorkFold({ tools, notes, durationMs, subagents, find, childr
 }) {
   const turn = useContext(AgentTurnContext);
   const workLine = useMetaChatDecorations()?.workLine;
-  const drawer = useLineDrawer();
+  const drawer = useLineDrawer(foldKey, startOpen);
   const bodyId = useId();
   const bodies = useDeferredToolBodies();
   const anyDeferred = tools.some((t) => t.deferred);
@@ -1271,7 +1293,7 @@ export function LineWorkFold({ tools, notes, durationMs, subagents, find, childr
  * shows those turns as they rendered, hung under the row's icon like a work
  * fold. Live, the line spins and says whom it is replying to.
  */
-export function LineCollabFold({ lead, rest, at, live, find, unreadFrom, inert, children }: {
+export function LineCollabFold({ lead, rest, at, live, find, unreadFrom, beforeFollowUps, inert, children }: {
   lead: string;
   rest?: string;
   /** Clock time of the fold's last turn, e.g. "09:18". */
@@ -1281,6 +1303,8 @@ export function LineCollabFold({ lead, rest, at, live, find, unreadFrom, inert, 
   find?: FindProbe;
   /** The first unread message, when it is one of the folded turns: a pane opening on it lands on this row. */
   unreadFrom?: string;
+  /** The follow-ups come right after it: it sits closer to their heading. */
+  beforeFollowUps?: boolean;
   /** Shown while a rerun's resend waits, as its turns are: nothing in it takes focus. */
   inert?: boolean;
   children: React.ReactNode;
@@ -1289,6 +1313,8 @@ export function LineCollabFold({ lead, rest, at, live, find, unreadFrom, inert, 
   const bodyId = useId();
   const view: LineView = {
     icon: live ? 'spin' : 'thread',
+    // The size of the footer's glyphs above and below it, not of a run's.
+    iconSize: 'md',
     lead,
     rest: rest || undefined,
     restKind: 'record',
@@ -1296,7 +1322,7 @@ export function LineCollabFold({ lead, rest, at, live, find, unreadFrom, inert, 
   };
   return (
     <div className="agent-line-workfold agent-line-collabfold" data-live={live ? '' : undefined} data-unread-from={unreadFrom}
-      inert={inert || undefined} aria-hidden={inert || undefined}>
+      data-followups={beforeFollowUps ? 'fold' : undefined} inert={inert || undefined} aria-hidden={inert || undefined}>
       <div className="agent-line-run agent-line-run--workfold">
         <LineRow view={view} live={live} expanded={drawer.open} controls={bodyId} onToggle={drawer.toggle} />
         <LineDrawerBody drawer={drawer} id={bodyId} className="agent-line-body" innerClassName="agent-line-workfold__work" find={find}>

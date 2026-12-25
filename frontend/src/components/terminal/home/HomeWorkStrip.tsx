@@ -17,15 +17,15 @@ export function HomeWorkStrip({ name, counts, onOpenToday }: { name: string; cou
         <span className="home-work__quiet">All quiet today</span>
       ) : (
         <>
-          <span className="home-work__count" data-kind="working">
+          {counts.working > 0 && <span className="home-work__count" data-kind="working">
             <i aria-hidden="true" /><span className="home-work__long">Working on</span><span className="home-work__short">Working</span> <b>{counts.working}</b>
-          </span>
-          <span className="home-work__count" data-kind="waiting">
+          </span>}
+          {counts.waiting > 0 && <span className="home-work__count" data-kind="waiting">
             <i aria-hidden="true" /><span className="home-work__long">Waiting for you</span><span className="home-work__short">Waiting</span> <b>{counts.waiting}</b>
-          </span>
-          <span className="home-work__count" data-kind="done">
+          </span>}
+          {counts.doneToday > 0 && <span className="home-work__count" data-kind="done">
             <i aria-hidden="true" /><span className="home-work__long">Done today</span><span className="home-work__short">Done</span> <b>{counts.doneToday}</b>
-          </span>
+          </span>}
         </>
       )}
       <button type="button" className="home-work__open" onClick={onOpenToday}>

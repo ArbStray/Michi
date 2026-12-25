@@ -312,11 +312,8 @@ export class ClaudeRuntime implements AgentRuntime {
     // prefix, which must replace the live chain rather than duplicate it.
     const ancestorChain: AgentSession[] = [];
     if (!forkFrom && !resumeFrom && !opts.branchContext && ownerMode(owner) === 'interactive' && opts.parentChatId) {
-      this.host.sessions.ensureAncestorChainLoaded(opts.parentChatId);
-      const parent = this.host.sessions.getSession(opts.parentChatId);
-      if (parent) {
-        ancestorChain.push(...this.host.sessions.getAncestors(opts.parentChatId), parent);
-      }
+      this.host.sessions.ensureAncestorChainLoaded(opts.parentChatId, opts.ownerUserId);
+      ancestorChain.push(...this.host.sessions.getAncestors(opts.parentChatId, true, opts.ownerUserId));
     }
 
     // Per-chat preamble is prepended to the first real user message by

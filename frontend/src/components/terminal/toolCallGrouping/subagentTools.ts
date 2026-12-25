@@ -1,6 +1,7 @@
 import type { ToolCallState, SubagentInfo } from '../../../state/chatTypes';
 import { compactWhitespace, detailField, parseDetailObject } from './toolInput';
 import { isFailedStatus } from './toolStatus';
+import { memoByTool } from './toolMemo';
 
 const SUBAGENT_TOOL_TITLES = new Set(['agent', 'task', 'subagent']);
 
@@ -17,7 +18,7 @@ function humanizeIdentifier(value: string | undefined): string | undefined {
   return compact.charAt(0).toUpperCase() + compact.slice(1);
 }
 
-export function subagentToolInfo(tool: ToolCallState): SubagentToolInfo | null {
+export const subagentToolInfo = memoByTool((tool: ToolCallState): SubagentToolInfo | null => {
   const title = tool.title.trim().toLowerCase();
   const kind = tool.kind?.trim().toLowerCase();
   const detail = tool.detail;
@@ -52,7 +53,7 @@ export function subagentToolInfo(tool: ToolCallState): SubagentToolInfo | null {
     prompt: fromEither(['prompt', 'query', 'instructions']),
     model: fromEither(['model']),
   };
-}
+});
 
 // The refusal the backend words for a chat whose delegation policy redirects (nativeSubagentPolicy.ts).
 const REDIRECTED = /Your own subagent tool is off in this chat/;

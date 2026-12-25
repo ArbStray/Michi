@@ -961,6 +961,38 @@ describe('auto-branch behavior (real provider)', () => {
     expect(mockStreamMessage).not.toHaveBeenCalled();
   });
 
+  // Opening a thread mid-turn installs its checkpoint, which trails the live
+  // turn, and asks to reattach it. Until the backend refuses that for a
+  // self-turn, the node has a Stop of this window: a frame past the checkpoint
+  // must still reopen the feed, or what lies between is lost for good.
+  it('fills the hole after a self-turn’s checkpoint while its reattach is still pending', async () => {
+    const { result } = hydratedCancellationNode('streaming');
+    await waitFor(() => expect(api.reattachTurnReplay).toHaveBeenCalled());
+    const envelope = { chatId: 'cancel-node', nodeId: 'cancel-node', turnId: 'old-foreground', assistantId: 'old-a' };
+    const frame = (seq: number, text: string) => ({ event: 'chunk' as const, data: { ...envelope, seq, text } });
+    // The turn as the backend holds it past the checkpoint ('partial', seq 1).
+    const log = [frame(2, ' two'), frame(3, ' three'), frame(4, ' four')];
+    const feed = () => vi.mocked(api.subscribeBackground).mock.calls.at(-1)!;
+
+    const [, options] = feed();
+    const opened = vi.mocked(api.subscribeBackground).mock.calls.length;
+    expect(options?.resyncFor?.(log[2].data)).toBe(true);
+    act(() => { options?.onDisconnect?.({ retryable: true, resync: true }); });
+    await waitFor(() => expect(vi.mocked(api.subscribeBackground).mock.calls.length).toBe(opened + 1));
+
+    const [handlersForChat, reopened] = feed();
+    expect(reopened?.cursors?.['cancel-node']).toEqual({ turnId: 'old-foreground', seq: 1 });
+    act(() => {
+      for (const event of log) {
+        expect(reopened?.resyncFor?.(event.data)).toBe(false);
+        dispatchChatStreamEvent(event, handlersForChat('cancel-node', 'cancel-node'));
+      }
+    });
+    // Streamed writes render in batches.
+    await waitFor(() => expect(result.current.node?.messages.find((message) => message.id === 'old-a')?.blocks
+      ?.filter((block) => block.kind === 'answer').map((block) => block.rawText).join('')).toBe('partial two three four'));
+  });
+
   // A reply streaming in a thread nobody has open: each frame is checked
   // against the node's cursor and handed to its binding, as stream.ts's
   // subscribeBackground does. A read of the whole map there copies every node
@@ -1014,6 +1046,20 @@ describe('auto-branch behavior (real provider)', () => {
     expect(result.current.node?.messages.map(message => message.id)).toContain('phone-a');
     expect(mockStreamMessage).not.toHaveBeenCalled();
     expect(api.cancelChatAndObserve).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['Retry', (store: ReturnType<typeof useChatStore>) => store.retryLastTurn('cancel-node', 0)],
+    ['Edit and resend', (store: ReturnType<typeof useChatStore>) => store.editAndResend('cancel-node', 0, 'edited prompt')],
+    ['Continue', (store: ReturnType<typeof useChatStore>) => store.resumeLastTurn('cancel-node')],
+  ])('%s keeps the next unsent composer draft', async (_entry, resend) => {
+    const { result } = hydratedCancellationNode('idle');
+    await waitFor(() => expect(result.current.node?.messages.length).toBe(2));
+    const draft = { value: 'next question', mentions: [] };
+    act(() => result.current.store.setComposerDraft('cancel-node', draft));
+    await act(async () => { resend(result.current.store); });
+    await waitFor(() => expect(mockStreamMessage).toHaveBeenCalled());
+    expect(result.current.node?.composerDraft).toEqual(draft);
   });
 
   function backgroundForCancellationNode() {
@@ -1438,7 +1484,7 @@ describe('auto-branch behavior (real provider)', () => {
   });
 
   describe('editing a sent message', () => {
-      it('an edit resends what the message carried: its quote, review comments, attachments and the chats it mentioned', async () => {
+      it('an edit resends what the message carried: its quote, review comments, attachments, the chats it mentioned and the card it answered', async () => {
         vi.mocked(api.fetchAllWorkspacesMeta).mockResolvedValue([{
           workspace: { id: 'edit-ws', name: 'Edits', created_at: 1, active_tree_id: 'edit-tree' },
           trees: [{ id: 'edit-tree', root_node_id: 'edit-node', created_at: 1, last_active_at: 1 }],
@@ -1453,6 +1499,7 @@ describe('auto-branch behavior (real provider)', () => {
                 attachments: [{ name: 'shot.png', absPath: '/ws/shot.png' }],
                 comments: [{ id: 'c1', quotedText: 'a line', body: 'too long', createdAt: 1 }],
                 mentions: [{ kind: 'node', refId: 'other-node', label: 'Other thread' }],
+                blockAnswer: { messageId: 'asked', blockId: 'cb-form', title: 'Trip' },
               } },
             { id: 'edit-answer', node_id: 'edit-node', role: 'assistant', content: 'partial', seq: 1 },
           ],
@@ -1472,6 +1519,7 @@ describe('auto-branch behavior (real provider)', () => {
           quotedText: 'the quoted passage',
           attachments: [{ name: 'shot.png', absPath: '/ws/shot.png' }],
           mentions: [{ kind: 'node', refId: 'other-node', label: 'Other thread' }],
+          blockAnswer: { messageId: 'asked', blockId: 'cb-form', title: 'Trip' },
         });
         expect(result.current.node?.messages[0]).toMatchObject({ text: 'compare it with @Other thread', quotedText: 'the quoted passage' });
       });
@@ -2196,6 +2244,118 @@ describe('auto-branch behavior (real provider)', () => {
     expect(result.current.node?.queueErrored).toBe(true);
   });
 
+  describe('a send that ends while its session is made ready', () => {
+    type Ensured = Awaited<ReturnType<typeof api.ensureSession>>;
+    const ready = (nodeId: string): Ensured => ({ chatId: nodeId, currentModeId: null, resumeStrategy: 'fresh' });
+    const queued = { id: 'q1', value: 'then push it', mentions: [], attachments: [], queuedAt: 1 };
+
+    /** A send still waiting for its session, with a message queued behind it. */
+    async function queuedBehindSetup() {
+      let settle!: { resolve: (value: Ensured) => void; reject: (error: Error) => void };
+      mockEnsureSession.mockImplementationOnce(() => new Promise<Ensured>((resolve, reject) => { settle = { resolve, reject }; }));
+      const { result } = renderHook(() => useStoreAndNodes(), { wrapper });
+      await act(async () => { await result.current.store.createProject('test', undefined); });
+      let nodeId = '';
+      await act(async () => { nodeId = result.current.store.createThread()!; });
+      act(() => { result.current.store.sendMessage(nodeId, 'hello'); });
+      expect(result.current.nodes[nodeId].status).toBe('streaming');
+      act(() => { result.current.store.queueMessage(nodeId, queued); });
+      const queue = () => result.current.nodes[nodeId].pendingQueued?.map((entry) => entry.id) ?? [];
+      /** A message sent by hand, and its turn ending normally: a paused queue stays; then Send now sends it. */
+      const queueWaitsForSendNow = async () => {
+        const sent = mockStreamMessage.mock.calls.length;
+        await act(async () => { result.current.store.sendMessage(nodeId, 'sent by hand'); });
+        expect(mockStreamMessage).toHaveBeenCalledTimes(sent + 1);
+        await act(async () => { (mockStreamMessage.mock.calls[sent][2] as api.StreamHandlers).onDone?.(); await nextTask(); });
+        expect(mockStreamMessage).toHaveBeenCalledTimes(sent + 1);
+        expect(queue()).toEqual(['q1']);
+        expect(result.current.nodes[nodeId].queueErrored).toBe(true);
+
+        await act(async () => { result.current.store.sendQueuedNow(nodeId); await nextTask(); });
+        await waitFor(() => expect(mockStreamMessage).toHaveBeenCalledTimes(sent + 2));
+        expect(mockStreamMessage.mock.calls[sent + 1][1]).toContain('then push it');
+        expect(queue()).toEqual([]);
+      };
+      return { result, nodeId, settle, queue, queueWaitsForSendNow };
+    }
+
+    it('a failure keeps the queue for the user: no later turn sends it, and Send now does', async () => {
+      const { result, nodeId, settle, queue, queueWaitsForSendNow } = await queuedBehindSetup();
+      await act(async () => { settle.reject(new Error('backend unreachable')); await nextTask(); });
+      expect(result.current.nodes[nodeId]).toMatchObject({ status: 'error', error: 'backend unreachable', queueErrored: true });
+      expect(result.current.nodes[nodeId].queueStopped).toBeUndefined();
+      expect(queue()).toEqual(['q1']);
+      expect(mockStreamMessage).not.toHaveBeenCalled();
+      await queueWaitsForSendNow();
+    });
+
+    it('a Stop keeps the queue for the user as stopped, and Send now sends it', async () => {
+      const { result, nodeId, settle, queue, queueWaitsForSendNow } = await queuedBehindSetup();
+      act(() => { result.current.store.cancelStream(nodeId); });
+      expect(result.current.nodes[nodeId]).toMatchObject({ status: 'idle', queueErrored: true, queueStopped: true });
+      // The session it stopped waiting for arrives late, and sends nothing.
+      await act(async () => { settle.resolve(ready(nodeId)); await nextTask(); });
+      expect(queue()).toEqual(['q1']);
+      expect(mockStreamMessage).not.toHaveBeenCalled();
+      await queueWaitsForSendNow();
+    });
+
+    it('a session that becomes ready sends the queue when its turn ends', async () => {
+      const { result, nodeId, settle, queue } = await queuedBehindSetup();
+      await act(async () => { settle.resolve(ready(nodeId)); await nextTask(); });
+      expect(mockStreamMessage).toHaveBeenCalledTimes(1);
+      expect(result.current.nodes[nodeId].queueErrored).toBeUndefined();
+      await act(async () => { (mockStreamMessage.mock.calls[0][2] as api.StreamHandlers).onDone?.(); await nextTask(); });
+      await waitFor(() => expect(mockStreamMessage).toHaveBeenCalledTimes(2));
+      expect(mockStreamMessage.mock.calls[1][1]).toContain('then push it');
+      expect(queue()).toEqual([]);
+    });
+
+    it('a stopped send that fails late leaves the next send’s queue alone', async () => {
+      let failOld!: (error: Error) => void;
+      mockEnsureSession.mockImplementationOnce(() => new Promise<Ensured>((_resolve, reject) => { failOld = reject; }));
+      const { result } = renderHook(() => useStoreAndNodes(), { wrapper });
+      await act(async () => { await result.current.store.createProject('test', undefined); });
+      let nodeId = '';
+      await act(async () => { nodeId = result.current.store.createThread()!; });
+      act(() => { result.current.store.sendMessage(nodeId, 'stopped prompt'); });
+      act(() => { result.current.store.cancelStream(nodeId); });
+      await act(async () => { result.current.store.sendMessage(nodeId, 'new prompt'); });
+      expect(mockStreamMessage).toHaveBeenCalledTimes(1);
+      act(() => { result.current.store.queueMessage(nodeId, queued); });
+
+      await act(async () => { failOld(new Error('late failure from the stopped send')); await nextTask(); });
+      expect(result.current.nodes[nodeId].status).toBe('streaming');
+      expect(result.current.nodes[nodeId].queueErrored).toBeUndefined();
+      await act(async () => { (mockStreamMessage.mock.calls[0][2] as api.StreamHandlers).onDone?.(); await nextTask(); });
+      await waitFor(() => expect(mockStreamMessage).toHaveBeenCalledTimes(2));
+      expect(mockStreamMessage.mock.calls[1][1]).toContain('then push it');
+    });
+
+    it('a failure leaves the session bound: the retry uploads no transcript holding the message that never left', async () => {
+      const { result } = renderHook(() => useStoreAndNodes(), { wrapper });
+      await act(async () => { await result.current.store.createProject('test', undefined); });
+      let nodeId = '';
+      await act(async () => { nodeId = result.current.store.createThread()!; });
+      await act(async () => { result.current.store.sendMessage(nodeId, 'first prompt'); });
+      act(() => {
+        const handlers = mockStreamMessage.mock.calls[0][2] as api.StreamHandlers;
+        handlers.onChunk?.('first answer');
+        handlers.onDone?.();
+      });
+      mockEnsureSession.mockImplementationOnce(() => Promise.reject(Object.assign(new Error('timed out'), { name: 'TimeoutError' })));
+      await act(async () => { result.current.store.sendMessage(nodeId, 'follow-up'); await nextTask(); });
+      expect(result.current.nodes[nodeId]).toMatchObject({
+        status: 'error', error: 'Session connection timed out. The original session binding is retained; please retry.',
+      });
+
+      await act(async () => { result.current.store.sendMessage(nodeId, 'follow-up'); });
+      expect(mockEnsureSession).toHaveBeenCalledTimes(3);
+      expect(mockEnsureSession.mock.calls[2][0].priorMessages).toBeUndefined();
+      expect(mockStreamMessage).toHaveBeenCalledTimes(2);
+    });
+  });
+
   it('a recovered replay whose turn ended elsewhere while it waited to reconnect does not take over the next turn', async () => {
     const { result } = hydratedCancellationNode('streaming');
     await waitFor(() => expect(api.reattachTurnReplay).toHaveBeenCalledTimes(1));
@@ -2279,6 +2439,8 @@ describe('auto-branch behavior (real provider)', () => {
     const named = await ensuredFor({ runtimeId: 'claude' });
     expect(named).toMatchObject({ runtimeId: 'claude' });
     expect(named.modelId).toBeUndefined();
+    const branchSelection = { runtimeId: 'claude', modelId: 'sonnet', reasoning: 'high' as const };
+    expect(await ensuredFor({ branchSelection })).toMatchObject({ branchSelection, runtimeId: 'claude', modelId: 'sonnet', reasoning: 'high' });
     const agent = await ensuredFor(undefined, { primaryAgent: { backendConnectionId: 'local', definitionId: 'implementer' } });
     expect(agent.runtimeId).toBeUndefined();
   });
@@ -2485,6 +2647,19 @@ describe('auto-branch behavior (real provider)', () => {
     expect(visibleOnDashboard(finished)).toBe(true);
     expect(finished.isTargetVisible!()).toBe(false);
     expect(finished.isStillCurrent!()).toBe(true);
+  });
+
+  it('quotes the final answer in a completion notice even when a metadata tool follows it', async () => {
+    const { result, ids: [rootId] } = await threadsInFocusedWindow(1);
+    const handlers = await streamingHandlers(result, rootId, 'check the change') as api.StreamHandlers;
+    act(() => {
+      handlers.onChunk?.('I will inspect it.');
+      handlers.onToolCall?.({ toolCallId: 'work', title: 'Bash', status: 'completed' });
+      handlers.onChunk?.('[TITLE: Change checked]\nThe change is ready.');
+      handlers.onToolCall?.({ toolCallId: 'metadata', title: 'set_branch_overview', status: 'completed' });
+      handlers.onDone?.();
+    });
+    expect(attentionIntents('finished')[0]).toMatchObject({ body: 'The change is ready.' });
   });
 
   it('reports a finished turn in another thread as not visible', async () => {

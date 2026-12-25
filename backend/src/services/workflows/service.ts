@@ -52,7 +52,7 @@ import { getSavedTurn } from '../repository/turns';
 import { threadTurnReceipt } from '../threadMessageWakeStore';
 import { workflowRunId, type WorkflowRunHub } from '../workflowRunHub';
 import { ScriptBudget, budgetStopText, type BudgetLimits, type BudgetStop } from './budget';
-import { directRunDecision, recipeOverrides, type NestedTemplate, type WorkflowTurnOrigin } from './directRun';
+import { directRunDecision, recipeOverrides, type DirectRunInput, type NestedTemplate, type WorkflowTurnOrigin } from './directRun';
 import {
   applyCompareEdit,
   checkDistinct,
@@ -162,6 +162,8 @@ export interface ScriptWorkflowServiceDeps {
   recipes?: (ownerUserId: string, workspaceId: string, name: string) => WorkflowRecipe | null;
   /** Who asked for the caller's turn (turnOrigin.ts, design §9 case 4); without it every recipe waits for Start. */
   turnOrigin?: (caller: ScriptWorkflowCaller) => WorkflowTurnOrigin;
+  /** The live approval preference and the chat's effective permission mode (global setting first). */
+  approvalFor?: (callerNodeId: string, ownerUserId: string) => { needsApproval: boolean; mode: ChatPermissionMode };
   /** The roles whose runtime or model cannot run now (design §9 case 6); none without it. */
   unavailableRoles?: (ownerUserId: string, roles: Readonly<Record<string, ResolvedRole>>) => Promise<string[]>;
   /** The runtimes and models ready now (multiModel/readyModels.ts), which the Compare card's picks are checked against; without it they are refused. */
@@ -423,29 +425,41 @@ export class ScriptWorkflowService {
 
   /** The chat a proposal's card goes under, and its workspace; an Agent Run or a chat without one is refused. */
   private proposingChat(caller: ScriptWorkflowCaller): ScriptProposalCaller {
-    if (caller.isAgentRun) throw new ScriptWorkflowError('refused', 'An Agent Run cannot propose a workflow: it has no user to start it', 409);
+    if (caller.isAgentRun) throw new ScriptWorkflowError('refused', 'An Agent Run cannot propose a workflow: only a chat can start it', 409);
     if (!caller.nodeId) throw new ScriptWorkflowError('refused', 'Only a chat can propose a workflow', 409);
     const workspaceId = this.deps.workspaceOfNode(caller.nodeId);
     if (!workspaceId || (caller.workspaceId && caller.workspaceId !== workspaceId)) throw new ScriptWorkflowError('refused', 'This chat has no workspace', 409);
     return { ownerUserId: caller.ownerUserId, nodeId: caller.nodeId, workspaceId, turnId: caller.turnId ?? this.deps.activeCallerTurnId(caller.nodeId) };
   }
 
-  /** propose_workflow: a plan card for the script; the caller's proposed run is revised in place. */
-  async propose(caller: ScriptWorkflowCaller, input: unknown): Promise<WorkflowScriptProposalV1> {
+  /** propose_workflow: start now or revise the caller's waiting plan in place. */
+  async propose(caller: ScriptWorkflowCaller, input: unknown): Promise<WorkflowScriptProposalV1 | WorkflowScriptStartedV1> {
     if (!this.deps.allowsRun({ source: null, usesAgentSteps: false })) throw DISABLED();
     const chat = this.proposingChat(caller);
     const raw = record(input) ?? {};
     const args = argsOf(raw.args);
     const compiled = await this.compile(caller.ownerUserId, chat.nodeId, raw.script);
-    return this.proposeCompiled(caller, chat, raw.script as string, compiled, withDefaults(compiled.meta, args), null);
+    const runArgs = withDefaults(compiled.meta, args);
+    const { decision, card } = await this.decideRun(caller, chat, null, compiled, compiled, runArgs);
+    const proposal = this.proposeCompiled(caller, chat, raw.script as string, compiled, runArgs, null, card);
+    if (!decision.direct) return proposal;
+    const run = await this.start(caller.ownerUserId, proposal.runId, {
+      expectedRevision: proposal.planRevision, startedBy: { by: 'agent', ...this.callerModel(chat.nodeId) },
+    });
+    if (run.scriptPlan?.startRequested) return proposal;
+    return {
+      status: 'workflow_started', runId: proposal.runId, revision: proposal.planRevision, name: compiled.meta.name,
+      next: 'The workflow is running; its card is under this reply. Tell the user in a sentence and end your turn: '
+        + 'its result comes to this chat when it ends. inspect_pane { workflowRunId: runId } shows its progress.',
+    };
   }
 
   /**
    * run_workflow (and `/name`): the saved template that wins `name` in the
    * chat's library (deps.recipes), with this run's `agents` and `limits`
    * written into its meta and its arguments over meta.args' defaults. A
-   * trusted recipe starts at once (design §9, directRun.ts); otherwise its
-   * plan card names the recipe, whether this version is trusted and why it
+   * shared direct-run decision (directRun.ts) either starts the workflow or
+   * shows a plan card naming the recipe, its trust and why it
    * waits for Start, revised in place as propose is.
    *
    * `source: 'builtin'` runs the template Michi ships even where a file of
@@ -494,34 +508,20 @@ export class ScriptWorkflowService {
       }
     }
     const runArgs = withDefaults(compiled.meta, args);
-    const unavailable = await this.deps.unavailableRoles?.(caller.ownerUserId, compiled.roles) ?? [];
-    const origin = this.deps.turnOrigin?.(caller) ?? { kind: 'unknown' };
-    // The templates its workflow() calls run as they are now: each is held to that version if it starts without a card.
-    const calls = workflowCalls(compiled.body);
-    const nested = calls.names.map((nestedName) => ({ name: nestedName, found: this.deps.recipes?.(caller.ownerUserId, chat.workspaceId, nestedName) ?? null }));
-    const templates = nested.map(({ name: nestedName, found }): NestedTemplate => ({
-      name: nestedName, found: found ? { source: found.source, trusted: found.trusted, ...(found.changed ? { changed: true } : {}) } : null,
-    }));
-    // A built-in whose roles are placeholders has no models of its own: a run that sets them swaps nothing.
-    const savedRoles = library.source === 'builtin' && builtinHasPlaceholderRoles(library.name) ? {} : saved.roles;
-    const decision = directRunDecision({
-      recipe: { name: recipe.name, source: recipe.source, trusted: recipe.trusted, ...(recipe.changed ? { changed: true } : {}) },
-      nested: { templates, dynamic: calls.dynamic },
-      origin,
-      saved: { meta: saved.meta, roles: savedRoles },
-      run: { meta: compiled.meta, roles: compiled.roles, args: runArgs },
-      unavailable,
-      label: (role) => roleLabel(this.deps.roleLabels, role),
-    });
+    // A built-in whose roles are placeholders has no models of its own: a run that sets them swaps nothing,
+    // so the recipe it records keeps none. Its decision still checks each role's access and context
+    // against the built-in's, with the model this run gives it.
+    const placeholders = library.source === 'builtin' && builtinHasPlaceholderRoles(library.name);
+    const savedRoles = placeholders ? {} : saved.roles;
+    const checkedRoles = placeholders
+      ? Object.fromEntries(Object.entries(saved.roles).map(([key, role]) => [key, { ...role, profile: compiled.roles[key]?.profile ?? role.profile }]))
+      : saved.roles;
+    const { decision, card, origin } = await this.decideRun(caller, chat, recipe, { meta: saved.meta, roles: checkedRoles }, compiled, runArgs);
     const proposal = this.proposeCompiled(caller, chat, script, compiled, runArgs, {
       name: recipe.name, source: recipe.source, trusted: recipe.trusted, saved: { meta: saved.meta, roles: savedRoles },
     }, {
       ...(script !== recipe.script ? { proposedScript: recipe.script } : {}),
-      ...(!decision.direct && decision.needsStart ? { needsStart: decision.needsStart } : {}),
-      ...(unavailable.length > 0 ? { unavailable } : {}),
-      overrides: decision.overrides,
-      // Every direct run holds them, none or some: a call the scan could not read (a name built at run time) runs nothing.
-      ...(decision.direct ? { nestedPins: Object.fromEntries(nested.map((entry) => [entry.name, entry.found?.sha256 ?? ''])) } : {}),
+      ...card,
     });
     if (!decision.direct) return proposal;
     const startedBy: WorkflowStartedByDto = origin.kind === 'user' && origin.typed === recipe.name
@@ -532,10 +532,34 @@ export class ScriptWorkflowService {
     return {
       status: 'workflow_started', runId: proposal.runId, revision: proposal.planRevision, name: recipe.name,
       ...(decision.overrides.length > 0 ? { overrides: decision.overrides } : {}),
-      next: `Your trusted recipe /${recipe.name} is running; its card is under this reply`
+      next: `The workflow /${recipe.name} is running; its card is under this reply`
         + (decision.overrides.length > 0 ? ' and says how this run differs from the recipe' : '')
         + '. Tell the user in a sentence and end your turn: its result comes to this chat when it ends. inspect_pane { workflowRunId: runId } shows its progress.',
     };
+  }
+
+  private async decideRun(caller: ScriptWorkflowCaller, chat: ScriptProposalCaller, recipe: DirectRunInput['recipe'],
+    saved: DirectRunInput['saved'], compiled: CompiledRun, args: Record<string, unknown>) {
+    const unavailable = await this.deps.unavailableRoles?.(caller.ownerUserId, compiled.roles) ?? [];
+    const calls = workflowCalls(compiled.body);
+    const nested = calls.names.map((name) => ({ name, found: this.deps.recipes?.(caller.ownerUserId, chat.workspaceId, name) ?? null }));
+    const templates: NestedTemplate[] = nested.map(({ name, found }) => ({ name, found }));
+    const origin = this.deps.turnOrigin?.(caller) ?? { kind: 'unknown' as const };
+    const approval = this.deps.approvalFor?.(chat.nodeId, caller.ownerUserId);
+    const ask = approval?.mode === 'ask';
+    const decision = directRunDecision({
+      recipe, nested: { templates, dynamic: calls.dynamic }, origin,
+      requireApproval: ask || approval?.needsApproval === true,
+      ...(ask ? { approvalReason: 'ask' as const } : approval?.needsApproval ? { approvalReason: 'setting' as const } : {}),
+      saved, run: { meta: compiled.meta, roles: compiled.roles, args }, unavailable,
+      label: (role) => roleLabel(this.deps.roleLabels, role),
+    });
+    return { decision, origin, card: {
+      ...(!decision.direct && decision.needsStart ? { needsStart: decision.needsStart } : {}),
+      ...(unavailable.length > 0 ? { unavailable } : {}), overrides: decision.overrides,
+      // Hold every directly started script to the nested templates checked by the decision.
+      ...(decision.direct ? { nestedPins: Object.fromEntries(nested.map(({ name, found }) => [name, found?.sha256 ?? ''])) } : {}),
+    } };
   }
 
   /** The caller chat's model as the run card names who started it (U10). */
@@ -606,7 +630,7 @@ export class ScriptWorkflowService {
           + `${card.unavailable?.length ? ` ${card.unavailable.join(', ')} cannot run now: the user picks another model on the card.` : ''}`
           + ' End your turn now. To change its arguments, models or limits, call run_workflow again; '
           + 'to change its steps, call propose_workflow with the whole script: the same card updates. Once it runs, inspect_pane { workflowRunId: runId } shows its progress.'
-        : `The plan card shows this workflow. ${startHint} End your turn now. To change it, call propose_workflow again with the whole script: the same card updates. Once it runs, inspect_pane { workflowRunId: runId } shows its progress.`,
+        : `The plan card shows this workflow. ${startHint}${card.needsStart && !run.state.startRequest ? ` ${card.needsStart}` : ''} End your turn now. To change it, call propose_workflow again with the whole script: the same card updates. Once it runs, inspect_pane { workflowRunId: runId } shows its progress.`,
     };
   }
 
@@ -956,9 +980,9 @@ export class ScriptWorkflowService {
   }
 
   /** The script of a finished run that offers Save (U13): what POST /workflows/save writes; null for any other run. */
-  savableScript(ownerUserId: string, runId: string): { name: string; script: string } | null {
+  savableScript(ownerUserId: string, runId: string, callerNodeId?: string): { name: string; script: string } | null {
     const run = this.store.get(ownerUserId, runId);
-    if (!run || !this.allowsRecord(run) || run.state.phase !== 'completed' || run.plan.recipe) return null;
+    if (!run || !this.allowsRecord(run) || !offersSave(run) || (callerNodeId !== undefined && run.callerNodeId !== callerNodeId)) return null;
     return { name: run.plan.meta.name, script: run.plan.script };
   }
 
@@ -1163,6 +1187,10 @@ function usedTokensOf(effects: readonly EffectRow[]): number {
   return effects.reduce((total, row) => total + (row.usage?.totalTokens ?? 0), 0);
 }
 
+function offersSave(run: ScriptRunRecord): boolean {
+  return run.state.phase === 'completed' && (!run.plan.recipe || run.plan.recipe.source === 'builtin');
+}
+
 /** Pushes the run's card to the hub; the same card twice changes nothing. */
 function commitRun(deps: Pick<ScriptWorkflowServiceDeps, 'hub' | 'roleLabels' | 'permissionOf'>, run: ScriptRunRecord, effects: readonly EffectRow[],
   live: ReadonlyMap<string, WorkflowEffectProgress>, usedTokens: number): WorkflowRunDtoV1 | null {
@@ -1183,7 +1211,11 @@ function commitRun(deps: Pick<ScriptWorkflowServiceDeps, 'hub' | 'roleLabels' | 
     statusDetail: pauseDetail(run) ?? (ended ? state.error : undefined),
     effects: cardEffects, live, roles: roleViews(run), log: state.log, usedTokens, tokenLimit: state.limits.tokens,
     startedBy: state.startedBy, overrides: state.overrides, changes: state.changes,
-    ...(ended && !plan.recipe && state.phase === 'completed' ? { save: { name: plan.meta.name, ...(state.saved ? { saved: state.saved } : {}) } } : {}),
+    ...(offersSave(run) ? { save: {
+      name: plan.meta.name,
+      ...(readWorkflowTemplate({ workspaceDir: null, configDir: null }, 'builtin', plan.meta.name) ? { hides: 'builtin' as const } : {}),
+      ...(state.saved ? { saved: state.saved } : {}),
+    } } : {}),
     result: state.result, error: state.error, startedAt: run.startedAt ?? run.createdAt, ...(run.endedAt !== null ? { endedAt: run.endedAt } : {}),
     scriptPlan: scriptPlanView({
       phase: state.phase, started: run.startedAt !== null, planRevision: plan.planRevision, meta: plan.meta, script: plan.script,

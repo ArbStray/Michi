@@ -3,7 +3,7 @@ import { getDb } from '../db';
 import { getFirstRun } from '../pages/firstRun';
 import { getLayoutPreferences, listLayoutRules } from '../pages/layoutRules';
 import { pageRole, pageTextBudget, pageTextSize } from '../pages/pageBudget';
-import { createHomeRun, lastHomeEdit, liveHomeRun, setHomeRunFingerprint, type HomeRunRecord } from './firstRunStore';
+import { createHomeRun, lastHomeEdits, liveHomeRun, setHomeRunFingerprint, type HomeEditEnd, type HomeRunRecord } from './firstRunStore';
 import { HOME_WRITE_ORDER_NOTE, SHORT_SENTENCE } from './firstRunWriter';
 
 /**
@@ -43,11 +43,13 @@ export function workspaceHomePageId(workspaceId: string, ownerUserId: string): s
   return row?.id ?? null;
 }
 
+interface TopicPageRow { id: string; title: string; revision: number }
+
 /** The ids and titles of a home's topic pages, as listTopicPages selects them, without reading their blocks. */
-function topicPageRows(homePageId: string, ownerUserId: string): Array<{ id: string; title: string; revision: number }> {
+function topicPageRows(homePageId: string, ownerUserId: string): TopicPageRow[] {
   return getDb().prepare(`SELECT p.id,p.title,p.revision FROM pages p JOIN pages h ON h.id=? AND h.owner_user_id=p.owner_user_id
     WHERE p.workspace_id=h.workspace_id AND p.owner_user_id=? AND p.id<>h.id AND p.deleted_at IS NULL AND p.collection IS NULL AND p.role IS NULL
-      AND (p.parent_id IS NULL OR p.parent_id=h.id) ORDER BY p.position, p.created_at`).all(homePageId, ownerUserId) as Array<{ id: string; title: string; revision: number }>;
+      AND (p.parent_id IS NULL OR p.parent_id=h.id) ORDER BY p.position, p.created_at`).all(homePageId, ownerUserId) as unknown as TopicPageRow[];
 }
 
 /** Whether a page is one of this home's topic pages. */
@@ -60,12 +62,11 @@ export function isTopicPageOf(homePageId: string, pageId: string, ownerUserId: s
  * upkeep made itself (pageBudget.ts). A page a person or a chat made stays as
  * they wrote it.
  */
-function topicEditTarget(homePageId: string, pageId: string, ownerUserId: string): HomeEditTarget | null {
-  const row = topicPageRows(homePageId, ownerUserId).find((entry) => entry.id === pageId);
-  if (!row || pageRole(pageId) !== 'topic-page') return null;
-  const stored = getDb().prepare('SELECT blocks FROM pages WHERE id=?').get(pageId) as { blocks: string };
+function topicEditTarget(homePageId: string, row: TopicPageRow): HomeEditTarget | null {
+  if (pageRole(row.id) !== 'topic-page') return null;
+  const stored = getDb().prepare('SELECT blocks FROM pages WHERE id=?').get(row.id) as { blocks: string };
   const blocks = JSON.parse(stored.blocks) as PageBlock[];
-  return blocks.length ? { pageId, revision: row.revision, blocks, homePageId, title: row.title, topic: true } : null;
+  return blocks.length ? { pageId: row.id, revision: row.revision, blocks, homePageId, title: row.title, topic: true } : null;
 }
 
 export interface TopicPage {
@@ -122,16 +123,15 @@ export function workspaceActivity(homePageId: string, ownerUserId: string, now =
   return { activity: sorted.filter((day) => day >= since), lastActive: sorted[0] ?? null };
 }
 
-interface PassCheck { pageId: string; revision: number; last: ReturnType<typeof lastHomeEdit>; lastRevision: number }
+interface PassCheck { lastRevision: number }
 
 /** Model-free: whether a page changed since its last pass ended and the wait is over; its size is checked after. */
-function passCheck(workspaceId: string, ownerUserId: string, pageId: string, revision: number, now: number, manual: boolean): PassCheck | null {
-  const last = lastHomeEdit(workspaceId, ownerUserId, pageId);
+function passCheck(last: HomeEditEnd | undefined, revision: number, now: number, manual: boolean): PassCheck | null {
   const lastRevision = last?.fingerprint ? Number(last.fingerprint) : 0;
   if (last && last.state !== 'failed' && lastRevision === revision) return null;
   // A person's Run now skips only the wait: Update is for new conversations, and the pass takes it only when the page needs one.
   if (!manual && last && now - last.updatedAt < HOME_EDIT_INTERVAL_MS) return null;
-  return { pageId, revision, last, lastRevision };
+  return { lastRevision };
 }
 
 function needsPass(target: HomeEditTarget, check: PassCheck): boolean {
@@ -152,13 +152,14 @@ export function homeEditDue(workspaceId: string, ownerUserId: string, now: numbe
   if (liveHomeRun('home-edit', ownerUserId, workspaceId)) return null;
   const home = homeEditTarget(workspaceId, ownerUserId);
   if (!home) return null;
-  const homeCheck = passCheck(workspaceId, ownerUserId, home.pageId, home.revision, now, manual);
+  const ends = lastHomeEdits(workspaceId, ownerUserId);
+  const homeCheck = passCheck(ends.get(home.pageId), home.revision, now, manual);
   if (homeCheck && needsPass(home, homeCheck)) return home;
   const due: Array<{ target: HomeEditTarget; over: number }> = [];
   for (const row of topicPageRows(home.pageId, ownerUserId)) {
-    const check = passCheck(workspaceId, ownerUserId, row.id, row.revision, now, manual);
+    const check = passCheck(ends.get(row.id), row.revision, now, manual);
     if (!check) continue;
-    const target = topicEditTarget(home.pageId, row.id, ownerUserId);
+    const target = topicEditTarget(home.pageId, row);
     if (target && needsPass(target, check)) due.push({ target, over: pageTextSize(target.blocks) / pageTextBudget('topic-page') });
   }
   return due.sort((a, b) => b.over - a.over)[0]?.target ?? null;

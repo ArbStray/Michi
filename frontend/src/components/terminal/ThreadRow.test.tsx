@@ -224,6 +224,24 @@ describe('ThreadRow', () => {
       expect(more.getAttribute('aria-expanded')).toBe('true');
     });
 
+    it('reads the desktop\'s conversation-row padding, and its caret reaches into that padding; the phone drawer keeps --sb-row-py', () => {
+      const { rerender } = renderThreadRow({ hasBranches: true });
+      const caret = () => row().querySelector('[data-card-caret]') as HTMLElement;
+      expect([row().style.paddingTop, row().style.paddingBottom, row().style.marginBlock]).toEqual([
+        'var(--sb-conv-py, var(--sb-row-py, 4px))',
+        'var(--sb-conv-pb, calc(var(--sb-row-py, 4px) + 1px))',
+        'var(--sb-conv-my, 1px)',
+      ]);
+      expect(caret().style.marginBlock).toBe('calc(-1 * var(--sb-conv-py, var(--sb-row-py, 4px)))');
+      rerender({ phoneDrawer: true });
+      expect([row().style.paddingTop, row().style.paddingBottom, row().style.marginBlock]).toEqual([
+        'var(--sb-row-py, 4px)',
+        'calc(var(--sb-row-py, 4px) + 1px)',
+        '',
+      ]);
+      expect(caret().style.marginBlock).toBe('calc(-1 * var(--sb-row-py, 4px))');
+    });
+
     it('keeps the current Activity row clear of its ⋯ in card rows', () => {
       const { rerender } = renderThreadRow({ subtitle: 'Michi', isActive: false });
       expect(row().style.paddingRight).toBe('10px');
@@ -231,9 +249,9 @@ describe('ThreadRow', () => {
       expect(row().style.paddingRight).toBe('calc(32px)');
     });
 
-    it('hangs a pinned card row\'s star in the gutter before the title, where choosing the row leaves it', () => {
+    it('hangs a pinned card row\'s star in the gutter before the title in the phone drawer, where choosing the row leaves it', () => {
       const tree = { id: 't1', rootNodeId: 'n1', createdAt: 0, lastActiveAt: Date.now(), pinnedAt: 1 };
-      const { rerender } = renderThreadRow({ tree, subtitle: 'Michi', isActive: false });
+      const { rerender } = renderThreadRow({ tree, subtitle: 'Michi', isActive: false, phoneDrawer: true });
       const star = () => row().querySelector('svg[aria-label="Pinned"]') as SVGElement;
       expect(star().style.position).toBe('absolute');
       expect(star().style.left).toBe('-12px');
@@ -241,6 +259,26 @@ describe('ThreadRow', () => {
       rerender({ isActive: true });
       expect(star().style.left).toBe('-12px');
       expect(star().nextElementSibling?.textContent).toBe('Root title');
+    });
+
+    it('puts a pinned desktop row\'s star at the title line\'s end, where it gives way to the hover ⋯ unless the row keeps that room', () => {
+      const tree = { id: 't1', rootNodeId: 'n1', createdAt: 0, lastActiveAt: Date.now(), pinnedAt: 1 };
+      const { rerender } = renderThreadRow({ tree, isActive: false });
+      const star = () => row().querySelector('svg[aria-label="Pinned"]') as SVGElement;
+      // The title starts on the spine (the row's fill 4px in, 8px of padding): the star is in the line, after it.
+      expect(row().style.paddingLeft).toBe('8px');
+      expect(star().style.position).toBe('');
+      expect(star().previousElementSibling?.textContent).toBe('Root title');
+      expect(star().classList.contains('sb-pin')).toBe(true);
+      expect(star().hasAttribute('data-yields')).toBe(true);
+      // The current row keeps its ⋯ and the room for it; a row with branches keeps the room for its caret.
+      rerender({ isActive: true });
+      expect(star().hasAttribute('data-yields')).toBe(false);
+      rerender({ isActive: false, hasBranches: true });
+      expect(star().hasAttribute('data-yields')).toBe(false);
+      // Recent's two-line row: the star stays on the title line, the state word on the workspace line.
+      rerender({ subtitle: 'Michi' });
+      expect(star().previousElementSibling?.textContent).toBe('Root title');
     });
   });
 
@@ -266,19 +304,17 @@ describe('ThreadRow', () => {
       expect(workspace()).toBeNull();
     });
 
-    it('shows the workspace and newest branch’s first result sentence', () => {
+    it('puts no summary after the workspace, only what needs the user', () => {
+      // Owner 2026-12-21: a branch overview stays out of the row, as text and as its description.
       mockStoreState.projects = [{ id: 'p1', name: 'Michi', edges: [{ source: 'n1', target: 'child', kind: 'branch' }] }];
       mockStoreState.node.branchOverviewEntries = [{ at: 1, text: 'Earlier result.' }];
       mockStoreState.nodes.child = { ...makeNode(), nodeId: 'child', branchOverviewEntries: [{ at: 2, text: 'Fixed the sidebar。More detail' }] };
       const { rerender } = renderThreadRow({ subtitle: 'Michi' });
-      expect(workspace()?.textContent).toBe('Michi·Fixed the sidebar。');
-      mockStoreState.nodes.child.branchOverviewEntries = [{ at: 3, text: 'New result; second sentence' }];
-      rerender({});
-      expect(workspace()?.textContent).toBe('Michi·New result;');
+      expect(workspace()?.textContent).toBe('Michi');
+      expect(row().hasAttribute('aria-description')).toBe(false);
       mockStoreState.node.pendingPermission = { requestId: 'q', title: 'Run', options: [] } as unknown as ChatNodeState['pendingPermission'];
       rerender({});
       expect(workspace()?.textContent).toBe('Michi·Needs you');
-      expect(workspace()?.querySelector('.sb-row-result')).toBeNull();
     });
 
     it('places the faint remote cloud immediately after the workspace name', () => {
@@ -301,6 +337,13 @@ describe('ThreadRow', () => {
       expect(rail()!.dataset.rail).toBe('unread');
       expect(rail()!.style.background).toBe('var(--term-digest-mark)');
       expect(row().querySelector('.sb-unread-dot')).toBeNull();
+      // Medium on the desktop (owner 2026-12-23).
+      expect(row().style.fontWeight).toBe('500');
+    });
+
+    it('keeps an unread root Semibold in the phone drawer', () => {
+      mockStoreState.node = unreadRoot();
+      renderThreadRow({ isActive: false, phoneDrawer: true });
       expect(row().style.fontWeight).toBe('600');
     });
 
@@ -498,15 +541,14 @@ describe('ThreadRow', () => {
       expect(row().getAttribute('aria-label')).toBe('Root title, last turn failed');
     });
 
-    it('replaces the result with Turn failed on the workspace line', () => {
+    it('says Turn failed on the workspace line', () => {
       mockStoreState.node = { ...failedRoot(), branchOverviewEntries: [{ at: 1, text: 'Previous result.' }] };
       renderThreadRow({ subtitle: 'Michi' });
       expect(row().querySelector('[data-row-workspace]')?.textContent).toBe('Michi·Turn failed');
       expect(chip()!.style.getPropertyValue('--sb-attn-fg')).toBe('var(--term-danger-text)');
-      expect(row().querySelector('.sb-row-result')).toBeNull();
     });
 
-    it('shows a newer successful branch result instead of an older sibling failure', () => {
+    it('clears an older sibling failure once a newer branch turn succeeds', () => {
       mockStoreState.projects = [{ id: 'p1', name: 'Michi', edges: [
         { source: 'n1', target: 'failed', kind: 'branch' }, { source: 'n1', target: 'success', kind: 'branch' },
       ] }];
@@ -515,7 +557,7 @@ describe('ThreadRow', () => {
         success: { ...makeNode(), nodeId: 'success', lastAssistantAt: 20, branchOverviewEntries: [{ at: 20, text: 'Finished.' }] },
       };
       const { rerender } = renderThreadRow({ hasBranches: true, expanded: false, subtitle: 'Michi' });
-      expect(row().querySelector('[data-row-workspace]')?.textContent).toBe('Michi·Finished.');
+      expect(row().querySelector('[data-row-workspace]')?.textContent).toBe('Michi');
       mockStoreState.nodes.failed.errorCompletedAt = 30;
       rerender({});
       expect(row().querySelector('[data-row-workspace]')?.textContent).toBe('Michi·Turn failed');

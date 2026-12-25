@@ -54,7 +54,7 @@ export interface DrawerShellProps {
   onBack?: () => void;
   motion?: 'standard' | 'instant';
   onPresenceChange?: (present: boolean) => void;
-  /** Uppercased in the header via CSS; pass plain text e.g. "Settings". */
+  /** The header's title as written, e.g. "Settings" (the phone layout sets it in caps, mobile.css). */
   title: React.ReactNode;
   /** Right-aligned header controls (e.g. add / file buttons). */
   headerActions?: React.ReactNode;

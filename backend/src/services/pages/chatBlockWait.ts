@@ -14,18 +14,14 @@ import { getDb } from '../db';
  * autoContinue.ts) and the Companion's follow-ups (companion/sessionSend.ts)
  * read it so as not to carry the conversation on in the user's place.
  *
- * Only the conversation's latest reply counts. One of its interactive blocks
- * waits while it has no submission, whatever the signature (an answer or a
- * skip), and no message the person wrote comes after the reply: one they
- * wrote in the chat answers it there (the card then reads Answered in chat).
- * A user message Michi sent (isPersonChatMessage: an automatic continuation,
- * a follow-up, another thread's message or reply, a scheduled run's input)
- * answers nothing; a window's card reads the same rule
- * (chatBlocks/chatBlockFollowUps.ts). The agent's reply to that message is
- * the latest reply once it exists, so the card stops waiting here while its
- * window still takes the answer. A block without an id, or a reply whose
- * ids cannot name a submission host, has nowhere to keep a submission and
- * is not counted.
+ * Replies since the person's last message are checked newest first. The
+ * newest reply with an unanswered card waits, even after a background reply
+ * without a card. A submission (including Skip) answers only its own card;
+ * a message the person wrote answers every earlier card. Automatic messages
+ * identified by CHAT_SENT_BY_MICHI_KEYS answer none. A withdrawn block is
+ * absent from its reply, so it cannot wait. A card of a turn that did not
+ * complete asks only while that reply is the newest (callers read the
+ * turn's state with it); a reply after it leaves it behind.
  * The read is the owner's: the node's workspace must be theirs, and only
  * their submissions in the node's workspace count. Callers leave out
  * conversations that cannot be answered (archived, trashed, maintenance).
@@ -61,10 +57,13 @@ export interface ChatBlockWaiting {
   title: string;
 }
 
-/** What a conversation's latest reply asks through chat blocks. */
+/** The newest reply since the person's last message that still asks through chat blocks, else the newest that did. */
 export interface ChatBlockAsk {
   /** The reply. */
   messageId: string;
+  /** Its turn, and when that turn ended: what a reader of an older reply's card shows and keys it by. */
+  turnId: string | null;
+  at: number;
   /** Its first interactive block still waiting on the user; null once each has its answer or the person wrote after the reply. */
   waiting: ChatBlockWaiting | null;
 }
@@ -100,7 +99,7 @@ export function replyShowsCardSql(alias: string): string {
  * by its stored metadata. Metadata that is not JSON reads as theirs, as a
  * window, which maps nothing from it, reads it.
  */
-const PERSON_MESSAGE_SQL = `(metadata IS NULL OR NOT json_valid(metadata) OR (${CHAT_SENT_BY_MICHI_KEYS
+export const PERSON_MESSAGE_SQL = `(metadata IS NULL OR NOT json_valid(metadata) OR (${CHAT_SENT_BY_MICHI_KEYS
   .map((key) => `json_extract(metadata,'$.${key}') IS NULL`).join(' AND ')}))`;
 
 const text = (value: unknown): string => (typeof value === 'string' ? value.trim() : '');
@@ -123,23 +122,45 @@ function interactiveBlocks(json: string | null): ChatBlockWaiting[] {
   return found;
 }
 
-/** What the node's latest reply asks through chat blocks; null when it shows no interactive block, or the node is not the owner's. */
+/** The seq of the last message the person wrote in the node, or -1. */
+function lastPersonSeqSql(node: string): string {
+  return `COALESCE((SELECT seq FROM messages INDEXED BY idx_messages_node_seq_id WHERE node_id=${node}.id
+    AND role='user' AND ${PERSON_MESSAGE_SQL} ORDER BY seq DESC LIMIT 1),-1)`;
+}
+
+/** Whether chatBlockAsk has a card to read for the node, answered or not: a cheap test for a list of conversations. */
+export function conversationShowsCardSql(node: string): string {
+  return `EXISTS(SELECT 1 FROM messages c INDEXED BY idx_messages_node_seq_id WHERE c.node_id=${node}.id
+    AND c.seq>${lastPersonSeqSql(node)} AND c.role='assistant' AND ${replyShowsCardSql('c')})`;
+}
+
+/** What the node asks through chat blocks; null when no reply since the person's last message shows an interactive block, or the node is not the owner's. */
 export function chatBlockAsk(ownerUserId: string, nodeId: string): ChatBlockAsk | null {
   const db = getDb();
-  const reply = db.prepare(`SELECT a.id,a.seq,a.blocks,n.workspace_id FROM nodes n JOIN workspaces w ON w.id=n.workspace_id
-      JOIN messages a ON a.node_id=n.id AND a.role='assistant'
-    WHERE n.id=? AND ${ownerMatchSql()} ORDER BY a.seq DESC LIMIT 1`)
-    .get(nodeId, ...ownerMatchParams(ownerUserId)) as { id: string; seq: number; blocks: string | null; workspace_id: string } | undefined;
-  if (!reply || !isBlockSubmissionHostId(nodeId) || !isBlockSubmissionHostId(reply.id)) return null;
-  const blocks = interactiveBlocks(reply.blocks);
-  if (blocks.length === 0) return null;
-  if (db.prepare(`SELECT 1 FROM messages WHERE node_id=? AND role='user' AND seq>? AND ${PERSON_MESSAGE_SQL} LIMIT 1`).get(nodeId, reply.seq)) {
-    return { messageId: reply.id, waiting: null };
+  const node = db.prepare(`SELECT n.workspace_id,${lastPersonSeqSql('n')} AS last_person FROM nodes n JOIN workspaces w ON w.id=n.workspace_id
+    WHERE n.id=? AND ${ownerMatchSql()}`).get(nodeId, ...ownerMatchParams(ownerUserId)) as { workspace_id: string; last_person: number } | undefined;
+  if (!node || !isBlockSubmissionHostId(nodeId)) return null;
+  const replies = db.prepare(`SELECT a.id,a.blocks,t.turn_id,COALESCE(t.completed_at,a.created_at) AS at
+    FROM messages a INDEXED BY idx_messages_node_seq_id LEFT JOIN turns t ON t.assistant_message_id=a.id
+    WHERE a.node_id=? AND a.seq>? AND a.role='assistant' AND ${replyShowsCardSql('a')}
+      AND (t.turn_id IS NULL OR t.status='completed'
+        OR NOT EXISTS(SELECT 1 FROM messages later WHERE later.node_id=a.node_id AND later.seq>a.seq AND later.role='assistant'))
+    ORDER BY a.seq DESC`)
+    .all(nodeId, node.last_person) as Array<{ id: string; blocks: string | null; turn_id: string | null; at: number }>;
+  let newest: ChatBlockAsk | null = null;
+  for (const reply of replies) {
+    if (!isBlockSubmissionHostId(reply.id)) continue;
+    const blocks = interactiveBlocks(reply.blocks);
+    if (blocks.length === 0) continue;
+    const submitted = new Set((db.prepare('SELECT block_id FROM block_submissions WHERE owner_user_id=? AND workspace_id=? AND host_key=?')
+      .all(ownerUserId, node.workspace_id, blockSubmissionHostKey({ kind: 'chat', nodeId, messageId: reply.id })) as Array<{ block_id: string }>)
+      .map((row) => row.block_id));
+    const waiting = blocks.find((block) => !submitted.has(block.blockId)) ?? null;
+    const ask = { messageId: reply.id, turnId: reply.turn_id, at: reply.at, waiting };
+    if (waiting) return ask;
+    newest ??= ask;
   }
-  const submitted = new Set((db.prepare('SELECT block_id FROM block_submissions WHERE owner_user_id=? AND workspace_id=? AND host_key=?')
-    .all(ownerUserId, reply.workspace_id, blockSubmissionHostKey({ kind: 'chat', nodeId, messageId: reply.id })) as Array<{ block_id: string }>)
-    .map((row) => row.block_id));
-  return { messageId: reply.id, waiting: blocks.find((block) => !submitted.has(block.blockId)) ?? null };
+  return newest;
 }
 
 /** How the Home and Today word it: a poll or choice by its question, as a reply that asks one; a form or buttons by their title. */

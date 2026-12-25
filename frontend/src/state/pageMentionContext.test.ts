@@ -41,6 +41,23 @@ describe('resolvePageReferences', () => {
     expect(refs).toEqual([{ pageId: 'pg-ctx-c1', title: 'Launch review', kind: 'html', path: 'reports/q4.html', aliases: ['launch_v2'], notes: ['Ship on Friday'], notesCount: 1 }]);
   });
 
+  it('brings the open notes only, each with the passage or spot it is pinned to', async () => {
+    fetchPage.mockResolvedValue(savedPage({ blocks: [
+      { id: 'saved-source', rev: 1, type: 'file', path: 'reports/q4.html', title: 'q4.html' },
+      { id: 'n1', rev: 1, type: 'markdown', text: 'Do not remind again', anchor: { kind: 'text', exact: 'Should it remind again?' } },
+      { id: 'n2', rev: 1, type: 'markdown', text: 'Louder', anchor: { kind: 'element', selector: '#cta', tag: 'button', text: 'Buy', x: 0.5, y: 0.5 } },
+      { id: 'n3', rev: 1, type: 'markdown', text: 'Handled last week', resolved: true },
+      { id: 'n4', rev: 1, type: 'markdown', text: 'Shorter overall' },
+    ] as never }));
+    listPageDirectory.mockResolvedValue({ items: [entry({ notesCount: 3 })], nextCursor: null });
+    const [ref] = await resolvePageReferences('@page:pg-ctx-c1', { workspaceId: 'ws-a', backendConnectionId: 'local' });
+    expect(ref!.notes).toEqual([
+      'On “Should it remind again?”: Do not remind again',
+      'On “Buy”, <button> at selector `#cta`: Louder',
+      'Shorter overall',
+    ]);
+  });
+
   it("goes with the chip's label and the id when nothing answers in time", async () => {
     vi.useFakeTimers();
     fetchPage.mockReturnValue(new Promise(() => {}));

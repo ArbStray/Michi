@@ -1,3 +1,5 @@
+import { PaneReadingContext, type PaneReading } from './PaneReadingContext';
+import { passageStart } from './readingPosition';
 import { ASSISTANT_THREAD_MESSAGE_TITLE, closesFence, type AutoContinuePlan, type AutoContinueSource, type CrWakeSource, formatTokenCount, isCheckinNodeId, openingFence, THROTTLED_BACKOFF_MS, type DurableUserInput, type MarkdownFence, type ThreadMessagePlanSource, type ThreadMessageSource, type UsageCharge } from 'michi-shared';
 import { CrWakeComments } from './review/CrWakeComments';
 import React, { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -16,7 +18,8 @@ import { splitFinishedTurn } from './workFold';
 import { isEmptyReply, isPersonTranscriptMessage } from './messageRuns';
 import { sameSteers, splitReplyAtSteers, steersAmong, SteerSlotContext, type ReplySegment, type SteerInterjection } from './steerPlacement';
 import { subagentTone, visibleGroupTools } from './subagents/subagentPresentation';
-import { MessageSubagentsMeta } from './subagents/SubagentRoster';
+import { MessageSubagents, MessageSubagentsMeta } from './subagents/SubagentRoster';
+import { DiffReceipt } from './DiffReceipt';
 import { activityWindow, activityWindowMs } from './agentBlockTiming';
 import { ToolCallGroup } from './ToolCallGroup';
 import { TurnReceipts } from './TurnReceipts';
@@ -62,7 +65,7 @@ import { isFresh } from '../../motion/useFresh';
 import { BranchQuoteMarks } from './BranchQuoteMarks';
 import { ImageBlockView } from './ImageBlockView';
 import { ChatBlocksView, heldBlockSets, type DrawnBlockSets } from './ChatBlocksView';
-import { CHAT_BLOCK_STRINGS } from './chatBlocks/chatBlockLocale';
+import { BlockAnswerEditor, BlockAnswerMessage } from './chatBlocks/BlockAnswerMessage';
 import { withoutDrawnBlocksCalls } from './chatBlocks/drawnBlocksCalls';
 import { SteeringReports } from './SteeringReports';
 import { streamingMarkdownBlocksEnabled } from './streamingMarkdownBlocksFlag';
@@ -135,7 +138,7 @@ function InlineUserInputSegment({ requestId, interaction }: { requestId: number;
 
 function ActiveUserInputSegment({ userInput, nodeId }: { userInput: UserInputRequest; nodeId: string }) {
   const { resolveUserInputRequest, skipUserInputRequest } = useChatActions();
-  return <UserInputBanner userInput={userInput}
+  return <UserInputBanner userInput={userInput} nodeId={nodeId}
     onSubmit={(answers) => resolveUserInputRequest(nodeId, answers)}
     onSkip={() => skipUserInputRequest(nodeId)} />;
 }
@@ -167,15 +170,16 @@ export interface TurnUsageInfo {
 /**
  * The usage part of an answer's meta line: its tokens, else its cost. The
  * in/out breakdown, the duration and the context share are in usageTitle.
+ * `unit` is the word a phone leaves to screen readers (index.css).
  */
-function usageMetaText(usage: TurnUsageInfo): string | null {
-  if (usage.unverifiable) return 'usage unverifiable';
-  if (usage.totalTokens !== undefined) return `${formatTokenCount(usage.totalTokens)} tokens`;
+function usageMetaText(usage: TurnUsageInfo): { text: string; unit?: string } | null {
+  if (usage.unverifiable) return { text: 'usage unverifiable' };
+  if (usage.totalTokens !== undefined) return { text: formatTokenCount(usage.totalTokens), unit: 'tokens' };
   if (usage.charge) {
     const estimate = usage.charge.provenance === 'sdk_estimate' || usage.charge.provenance === 'catalog_estimate' ? 'estimated ' : '';
-    return `${estimate}${usage.charge.amount.toFixed(usage.charge.unit === 'USD' ? 4 : 2)} ${usage.charge.unit}`;
+    return { text: `${estimate}${usage.charge.amount.toFixed(usage.charge.unit === 'USD' ? 4 : 2)} ${usage.charge.unit}` };
   }
-  if (usage.credits !== undefined) return `${usage.credits.toFixed(2)} credits`;
+  if (usage.credits !== undefined) return { text: `${usage.credits.toFixed(2)} credits` };
   return null;
 }
 
@@ -222,9 +226,9 @@ function messageExcerpt(message: ChatMessage, index: number, contextNames?: Read
  * (`answer`): copy, retry and branch, then "time · tokens" at the chrome's
  * 12px, all of it shown together. index.css shows it while its message is
  * hovered (a tap on a touch screen, unless it lands on a control), while
- * keyboard focus is in the answer or on the row's own buttons, and at rest
- * when `pinned`; a pointer over a message, even a streaming one, commits no
- * render (ST-27).
+ * keyboard focus is in the answer or on the row's own buttons, and, on touch
+ * and in the phone layout, at rest when `pinned`; a pointer over a message,
+ * even a streaming one, commits no render (ST-27).
  */
 function MessageActions({
   pinned = false,
@@ -245,7 +249,7 @@ function MessageActions({
   followUps,
   subagents,
 }: {
-  /** Shown at rest: the latest answer's meta line. */
+  /** The latest answer's meta line: shown at rest on touch and in the phone layout. */
   pinned?: boolean;
   /** Touch screens show this row without a tap (index.css). */
   restVisible?: boolean;
@@ -271,7 +275,7 @@ function MessageActions({
 }) {
   const { result: copyResult, status: copyStatus, copy } = useCopyFeedback();
   const excerpt = useMemo(() => messageExcerpt(message, index, contextNames), [message, index, contextNames]);
-  const usageText = answer && usageInfo ? usageMetaText(usageInfo) : null;
+  const usage = answer && usageInfo ? usageMetaText(usageInfo) : null;
   const usageDetails = answer && usageInfo ? usageTitle(usageInfo) : '';
   return (
     <div
@@ -333,12 +337,16 @@ function MessageActions({
           </HoverTip>
         )}
         {answer ? (
-          (time || usageText || retries > 0 || !!subagents?.length) && (
+          (time || usage || retries > 0 || !!subagents?.length) && (
             // Parts are joined by a CSS "·" (index.css), so a surface that
             // hides the usage part (the Meta agent window) leaves no stray dot.
             <span className="t-answer-meta__text" title={usageDetails || undefined}>
               {time && <span className="t-answer-meta__part">{time}</span>}
-              {usageText && <span className="t-answer-meta__part" data-testid="turn-usage">{usageText}</span>}
+              {usage && (
+                <span className="t-answer-meta__part" data-testid="turn-usage">
+                  {usage.text}{usage.unit && <span className="t-answer-meta__unit"> {usage.unit}</span>}
+                </span>
+              )}
               {retries > 0 && (
                 <span className="t-answer-meta__part" data-testid="turn-retries"
                   title={`Throttled ${retries === 1 ? 'once' : `${retries} times`}: Michi retried until the answer came through`}>
@@ -382,7 +390,7 @@ function TermPlanBlock({ entries }: { entries: PlanEntry[] }) {
   return (
     <div className="t-plan">
       <div className="t-plan__body">
-        <div className="t-plan__kicker">PLAN</div>
+        <div className="t-plan__kicker">Plan</div>
         {entries.map((e, i) => (
           <div key={i} className="t-plan-entry" data-status={e.status}>
             <GlyphSwap glyph={e.status} justify="center" style={{ height: 18 }}>
@@ -736,19 +744,46 @@ export function highlightMentions(
     }
   }
 
-  // Handle context mentions
-  if (contextNames.size > 0) {
-    const sorted = [...contextNames].sort((a, b) => b.length - a.length);
-    for (const name of sorted) {
-      const re = mentionPattern(name);
-      result = result.replace(re, (_full, matched: string) => {
-        const htmlEsc = matched.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-        return `<span class="mention-chip" data-mention="${htmlEsc}" data-mention-kind="context">@${htmlEsc}</span>`;
-      });
-    }
-  }
+function mentionChip(matched: string, { kind, id }: MentionChip): string {
+  const htmlEsc = matched.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const idEsc = kind === 'page' ? id?.replace(/&/g, '&amp;').replace(/"/g, '&quot;') : id?.replace(/"/g, '&quot;');
+  const target = kind === 'context' ? '' : ` data-${kind}-id="${idEsc}"`;
+  return `<span class="mention-chip" data-mention="${htmlEsc}" data-mention-kind="${kind}"${target}>@${htmlEsc}</span>`;
+}
 
-  return result;
+function createMentionHighlighter(
+  contextNames: ReadonlySet<string>,
+  nodeMentions?: ReadonlyArray<{ label: string; nodeId: string }>,
+  pageMentions?: ReadonlyArray<{ label: string; pageId: string }>,
+): (text: string) => string {
+  // Keep the original priority: pages, nodes, contexts; longest first within each.
+  const entries: MentionChip[] = [
+    ...(pageMentions ?? []).map(({ label, pageId }) => ({ label, kind: 'page' as const, id: pageId })).sort((a, b) => b.label.length - a.label.length),
+    ...(nodeMentions ?? []).map(({ label, nodeId }) => ({ label, kind: 'node' as const, id: nodeId })).sort((a, b) => b.label.length - a.label.length),
+    ...[...contextNames].sort((a, b) => b.length - a.length).map(label => ({ label, kind: 'context' as const })),
+  ];
+  if (!entries.length) return text => text;
+  // A label/id containing @ can introduce another match inside generated chip HTML.
+  // Preserve those legacy rewrites, including their ordering, on this rare path.
+  if (entries.some(({ label, id }) => label.includes('@') || id?.includes('@'))) {
+    const patterns = entries.map(entry => ({ entry, pattern: mentionPattern(entry.label) }));
+    return text => {
+      if (!text.includes('@')) return text;
+      for (const { entry, pattern } of patterns) text = text.replace(pattern, (_full, matched: string) => mentionChip(matched, entry));
+      return text;
+    };
+  }
+  // Captures identify the winning entry without case-folding labels ourselves:
+  // /iu also equates Unicode forms such as the Kelvin sign and K.
+  const alternatives = entries.map(({ label }) => `(${label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`);
+  const pattern = new RegExp(`(?:^|(?<=\\s))@(?:${alternatives.join('|')})(?=\\s|[,;:!?）)}\\]"]|$)`, 'giu');
+  return text => {
+    if (!text.includes('@')) return text;
+    return text.replace(pattern, (_full, ...captures: unknown[]) => {
+      const index = entries.findIndex((_entry, i) => captures[i] !== undefined);
+      return mentionChip(captures[index] as string, entries[index]);
+    });
+  };
 }
 
 /**
@@ -1220,6 +1255,16 @@ function SteerSlot({ id }: { id: string }) {
   return content ? <div className="terminal-steer-interjection">{content}</div> : null;
 }
 
+const letters = (text: string) => text.replace(/[^\p{L}\p{N}]+/gu, '');
+
+/** The reader is on a passage of this message that its final answer does not hold. */
+function readsWork(reading: PaneReading | null, messageId: string, final: readonly AssistantBlock[]): boolean {
+  const at = reading?.position.current;
+  if (!at?.block || at.atEnd || at.frame?.dataset.msgId !== messageId) return false;
+  const passage = letters(passageStart(at.block)).slice(0, 24);
+  return !!passage && !letters(final.map((block) => (block.kind === 'answer' ? block.rawText : '')).join('')).includes(passage);
+}
+
 /**
  * One stretch of the assistant body (all of it without steered messages). A
  * finished stretch folds its work into one LineWorkFold row above its final
@@ -1230,6 +1275,7 @@ function BlockAssistantStretch({ settled, turnDurationMs, ...props }: BlockAssis
   turnDurationMs?: number;
 }) {
   const { m, showThoughts, subagents, onSmoothingChange } = props;
+  const reading = useContext(PaneReadingContext);
   const split = useMemo(
     () => (settled ? splitFinishedTurn(m.blocks, m.toolCalls, showThoughts) : null),
     [settled, m.blocks, m.toolCalls, showThoughts],
@@ -1248,7 +1294,8 @@ function BlockAssistantStretch({ settled, turnDurationMs, ...props }: BlockAssis
   const findWork: FindProbe = (query) => split.tools.some(query.tool) || query.answers(split.work);
   return (
     <>
-      <LineWorkFold tools={split.tools} notes={split.notes} durationMs={durationMs} subagents={subagents} find={findWork}>
+      {/* Work the reader is in stays open under them as the turn ends. */}
+      <LineWorkFold foldKey={`${m.id}:${split.tools[0]?.id}`} startOpen={() => readsWork(reading, m.id, split.final)} tools={split.tools} notes={split.notes} durationMs={durationMs} subagents={subagents} find={findWork}>
         <BlockAssistantRuns {...props} m={parts.work} onSmoothingChange={undefined} />
       </LineWorkFold>
       {split.lifted.length > 0 && <BlockAssistantRuns {...props} m={parts.lifted} onSmoothingChange={undefined} />}
@@ -2046,6 +2093,12 @@ function ErrorTail({
 
 interface MessageBlockProps {
   m: ChatMessage;
+  /** When the reply ended (its last part's start plus its own duration): the meta line's time. Without it, when it started. */
+  finishedAt?: number;
+  /** The turn's ± N files changed, between the answer and its meta line. */
+  changesReceipt?: boolean;
+  /** The receipt grows in: the turn just ended on screen (read when it mounts). */
+  changesReceiptEnters?: boolean;
   messageTimes?: PaneCapabilities['messageTimes'];
   workspaceId?: string;
   nodeId?: string;
@@ -2147,9 +2200,10 @@ interface MessageBlockProps {
    *  UI when the node is still streaming after hydration (m.streaming is
    *  false but the turn has not finished). */
   hideActions?: boolean;
-  /** The latest answer, complete: its meta line (copy/retry/branch, time ·
-   *  tokens) stays shown instead of waiting for a hover. Earlier answers show
-   *  theirs on hover or focus. The Meta agent window keeps every row on hover. */
+  /** The latest answer, complete: on touch and in the phone layout its meta
+   *  line (copy/retry/branch, time · tokens) stays shown instead of waiting
+   *  for a tap. With a mouse it shows on hover or focus, as earlier answers'
+   *  do everywhere (owner 2026-12-22). The Meta agent window keeps every row on hover. */
   pinned?: boolean;
   /** A reply directly before this one, with no user message between them,
    *  reads as the same message: no speaker label of its own (the Meta agent
@@ -2163,8 +2217,8 @@ interface MessageBlockProps {
   /** The follow-ups under this answer: its meta line ends in their toggle. */
   followUpsToggle?: FollowUpsToggle;
   /** The conversation's inline roster (inlineSubagentRoster) when this
-   *  answer's meta line is the one under it: the line counts it once all
-   *  are Done, in place of the Subagents line. */
+   *  answer's meta line is the one under it: its Subagents line sits above
+   *  the meta line, which counts it instead once all are Done. */
   rosterSubagents?: readonly SubagentInfo[];
   /** Hide the in-bubble pending dots because the pane's activity row already
    *  shows a labelled status (e.g. "Restoring original Claude session"). */
@@ -2487,6 +2541,9 @@ function UserMessageLayer({ children }: { children: React.ReactNode }) {
 
 function MessageBlockInner({
   m,
+  finishedAt,
+  changesReceipt,
+  changesReceiptEnters,
   messageTimes = 'actions',
   workspaceId,
   nodeId,
@@ -2552,8 +2609,7 @@ function MessageBlockInner({
   // A system input shows its caption until opened, unless its line opens shown; a click decides after that.
   const [planBodyToggled, setPlanBodyOpen] = useState<boolean>();
   const planOpenedByClick = useRef(false);
-  const [answerOpen, setAnswerOpen] = useState(false);
-  // The text an Answered or source line folds (FoldLine); a message shows at most one of them.
+  // The text a source line folds (FoldLine).
   const foldBodyId = useId();
   const [editText, setEditText] = useState(m.text);
   const editAreaRef = useRef<HTMLTextAreaElement>(null);
@@ -2642,9 +2698,9 @@ function MessageBlockInner({
     }
   }, [editing, m.text]);
   const userFeatures = onMentionClick ? USER_MENTION_FEATURES : USER_FEATURES;
-  const userMarkdown = (text: string) => userTextToMarkdown(
-    highlightMentions(
-      text,
+  const highlightUserMentions = useMemo(() => {
+    if (!isUser) return (text: string) => text;
+    return createMentionHighlighter(
       contextNames ?? new Set(),
       m.mentions?.filter(x => x.kind === 'node').map(x => ({ label: x.label, nodeId: x.refId })),
       m.mentions?.filter(x => x.kind === 'page').map(x => ({ label: x.label, pageId: x.refId })),
@@ -2662,6 +2718,118 @@ function MessageBlockInner({
   // A turn that failed before it wrote anything: the error tail stands alone,
   // without a "> michi" label over an empty body.
   const emptyFailedReply = !isUser && !!isErrorTail && !m.streaming && isEmptyReply(m) && !subagents?.length;
+  const plainEditor = () => (
+    <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+      <div className="terminal-message-user-editing">
+        <textarea
+          ref={editAreaRef}
+          className="user-edit-area"
+          aria-label="Edit message"
+          value={editText}
+          onChange={(e) => setEditText(e.target.value)}
+          onKeyDown={(e) => {
+            if (isImeComposing(e)) return;
+            if (e.key === 'Escape') { e.preventDefault(); cancelEdit(); }
+            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+              e.preventDefault();
+              if (turnRunning) return;
+              const trimmed = editText.trim();
+              if (trimmed && trimmed !== m.text) onEditSave?.(trimmed);
+              else cancelEdit();
+            }
+          }}
+          spellCheck={false}
+        />
+        <div className="user-edit-footer">
+          <button className="user-edit-action" onClick={cancelEdit}>
+            Cancel <kbd>Esc</kbd>
+          </button>
+          <span className="user-edit-hint" id={`${editHintId}-edit`}>{turnRunning ? TURN_RUNNING_HINT : REPLACES_HINT}</span>
+          <button
+            className="user-edit-action"
+            aria-disabled={turnRunning || undefined}
+            aria-describedby={turnRunning ? `${editHintId}-edit` : undefined}
+            onClick={() => {
+              if (turnRunning) return;
+              const trimmed = editText.trim();
+              if (trimmed && trimmed !== m.text) onEditSave?.(trimmed);
+              else cancelEdit();
+            }}
+          >
+            Resend <kbd>{kbd('mod', 'enter')}</kbd>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+  const plainBubble = () => (
+    <div style={ownBubble ? { display: 'flex', justifyContent: 'flex-end' } : undefined}>
+      <div
+        className={`terminal-message ${ownBubble ? 'terminal-message-user' : 'terminal-message-system'}`}
+        lang={lang}
+        data-density={density}
+        onClick={onMentionClick ? (e) => {
+          const chip = (e.target as HTMLElement).closest('[data-mention]');
+          if (chip) {
+            const el = chip as HTMLElement;
+            const name = el.dataset.mention!;
+            const kind = el.dataset.mentionKind ?? 'context';
+            // A chat's node id, or a page's id (kind 'page').
+            const refId = el.dataset.nodeId ?? el.dataset.pageId;
+            onMentionClick(name, kind, refId);
+          }
+        } : undefined}
+        style={{
+          fontFamily: 'var(--ui-font)',
+          lineHeight: 'var(--message-body-leading)',
+          letterSpacing: 0,
+          color: 'var(--term-fg)',
+          wordBreak: 'break-word',
+        }}
+      >
+        {(m.threadMessage || m.companionSend) && <ThreadMessageSourceLine message={m} freshContext={freshContext} onMentionClick={onMentionClick} />}
+        {handedOver && <div className="terminal-message-thread-source">From <TodayItemLink itemId={handedOver.itemId} /></div>}
+        {m.blockAnswer?.title && <div className="terminal-message-thread-source">{m.blockAnswer.title}</div>}
+        {m.steered && <div className="terminal-message-steered" title="Sent to the active turn">Steered</div>}
+        {m.skill && <SkillCaption skill={m.skill} workspaceId={workspaceId} />}
+        {m.comments && m.comments.length > 0 && <CommentChips comments={m.comments} messageId={m.id} />}
+        {m.quotedText && <QuoteChip text={m.quotedText} source={m.quoteSource} replyKey={replyQuoteKey(m.id, 'quote')} origin={quoteOrigin} onOpenOrigin={onOpenQuoteOrigin} />}
+        {m.attachments && m.attachments.length > 0 && (
+          <AttachmentPills items={m.attachments} workspaceId={workspaceId} />
+        )}
+        {m.streaming ? (
+          <MarkdownContent
+            text={userMarkdown(m.text)}
+            size="sm"
+            className={isDark ? 'prose-invert' : ''}
+            features={userFeatures}
+          />
+        ) : reviewHead !== undefined ? (
+          <ReviewPromptText
+            text={m.text}
+            head={reviewHead}
+            renderText={(text) => (
+              <MarkdownContent
+                text={userMarkdown(text)}
+                size="sm"
+                className={isDark ? 'prose-invert' : ''}
+                features={userFeatures}
+              />
+            )}
+          />
+        ) : (
+          <CollapsibleUserText contentKey={m.text}>
+            <MarkdownContent
+              text={userMarkdown(m.text)}
+              size="sm"
+              className={isDark ? 'prose-invert' : ''}
+              features={userFeatures}
+            />
+          </CollapsibleUserText>
+        )}
+      </div>
+    </div>
+  );
   const contents = (
     <>
       <BranchQuoteMarks anchors={quoteAnchors} replyQuotes={replyQuotes} onOpenBranch={onOpenBranch}>
@@ -2692,73 +2860,15 @@ function MessageBlockInner({
         <AnimatePresence initial={false}>
         <UserMessageLayer key={editing && personMessage ? 'editor' : 'message'}>
         {editing && personMessage ? (
+          // An answer to a card is changed on that card again, not as the text it sent.
+          m.blockAnswer
+            ? <BlockAnswerEditor message={m} note={turnRunning ? TURN_RUNNING_HINT : REPLACES_HINT} blocked={turnRunning}
+                onSave={(text) => onEditSave?.(text)} onCancel={cancelEdit} plain={plainEditor()} />
+            : plainEditor()
+        ) : personMessage && m.blockAnswer ? (
+          // An answer to a card a reply showed (show_blocks) reads as the answer, not as the text it sent.
           <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-            <div className="terminal-message-user-editing">
-              <textarea
-                ref={editAreaRef}
-                className="user-edit-area"
-                aria-label="Edit message"
-                value={editText}
-                onChange={(e) => setEditText(e.target.value)}
-                onKeyDown={(e) => {
-                  if (isImeComposing(e)) return;
-                  if (e.key === 'Escape') { e.preventDefault(); cancelEdit(); }
-                  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-                    e.preventDefault();
-                    if (turnRunning) return;
-                    const trimmed = editText.trim();
-                    if (trimmed && trimmed !== m.text) onEditSave?.(trimmed);
-                    else cancelEdit();
-                  }
-                }}
-                spellCheck={false}
-              />
-              <div className="user-edit-footer">
-                <button className="user-edit-action" onClick={cancelEdit}>
-                  Cancel <kbd>Esc</kbd>
-                </button>
-                <span className="user-edit-hint" id={`${editHintId}-edit`}>{turnRunning ? TURN_RUNNING_HINT : REPLACES_HINT}</span>
-                <button
-                  className="user-edit-action"
-                  aria-disabled={turnRunning || undefined}
-                  aria-describedby={turnRunning ? `${editHintId}-edit` : undefined}
-                  onClick={() => {
-                    if (turnRunning) return;
-                    const trimmed = editText.trim();
-                    if (trimmed && trimmed !== m.text) onEditSave?.(trimmed);
-                    else cancelEdit();
-                  }}
-                >
-                  Resend <kbd>{kbd('mod', 'enter')}</kbd>
-                </button>
-              </div>
-            </div>
-          </div>
-        ) : blockAnswerWords && m.blockAnswer ? (
-          // An answer to a block a reply showed (show_blocks): the block itself
-          // shows what was picked, so the message is one line, its text a click away.
-          // Its words follow the card's: Chinese for a Chinese title.
-          <div className="t-block-answer">
-            <FoldLine
-              className="t-block-answer__line"
-              lead={<span className="t-block-answer__mark" aria-hidden>↳</span>}
-              open={answerOpen}
-              onToggle={() => setAnswerOpen((open) => !open)}
-              controls={answerOpen ? foldBodyId : undefined}
-            >
-              {m.blockAnswer.title ? blockAnswerWords.answered(m.blockAnswer.title) : blockAnswerWords.answeredUntitled}
-            </FoldLine>
-            {answerOpen && (
-              <div
-                id={foldBodyId}
-                className="terminal-message terminal-message-user"
-                lang={lang}
-                data-density={density}
-                style={{ fontFamily: 'var(--ui-font)', lineHeight: 'var(--message-body-leading)', letterSpacing: 0, color: 'var(--term-fg)', wordBreak: 'break-word' }}
-              >
-                <MarkdownContent text={userMarkdown(m.text)} size="sm" className={isDark ? 'prose-invert' : ''} features={USER_FEATURES} />
-              </div>
-            )}
+            <BlockAnswerMessage message={m} lang={lang} onEdit={onEdit} plain={plainBubble()} />
           </div>
         ) : scheduledPrompt ? (
           <ScheduledPrompt text={m.text} lang={lang}>
@@ -2792,73 +2902,7 @@ function MessageBlockInner({
               </div>
             </Reveal>
           </div>
-        ) : (
-        <div style={ownBubble ? { display: 'flex', justifyContent: 'flex-end' } : undefined}>
-          <div
-            className={`terminal-message ${ownBubble ? 'terminal-message-user' : 'terminal-message-system'}`}
-            lang={lang}
-            data-density={density}
-            onClick={onMentionClick ? (e) => {
-              const chip = (e.target as HTMLElement).closest('[data-mention]');
-              if (chip) {
-                const el = chip as HTMLElement;
-                const name = el.dataset.mention!;
-                const kind = el.dataset.mentionKind ?? 'context';
-                // A chat's node id, or a page's id (kind 'page').
-                const refId = el.dataset.nodeId ?? el.dataset.pageId;
-                onMentionClick(name, kind, refId);
-              }
-            } : undefined}
-            style={{
-              fontFamily: 'var(--ui-font)',
-              lineHeight: 'var(--message-body-leading)',
-              letterSpacing: 0,
-              color: 'var(--term-fg)',
-              wordBreak: 'break-word',
-            }}
-          >
-            {(m.threadMessage || m.companionSend) && <ThreadMessageSourceLine message={m} freshContext={freshContext} onMentionClick={onMentionClick} />}
-            {handedOver && <div className="terminal-message-thread-source">From <TodayItemLink itemId={handedOver.itemId} /></div>}
-            {m.steered && <div className="terminal-message-steered" title="Sent to the active turn">Steered</div>}
-            {m.skill && <SkillCaption skill={m.skill} workspaceId={workspaceId} />}
-            {m.comments && m.comments.length > 0 && <CommentChips comments={m.comments} messageId={m.id} />}
-            {m.quotedText && <QuoteChip text={m.quotedText} source={m.quoteSource} replyKey={replyQuoteKey(m.id, 'quote')} origin={quoteOrigin} onOpenOrigin={onOpenQuoteOrigin} />}
-            {m.attachments && m.attachments.length > 0 && (
-              <AttachmentPills items={m.attachments} workspaceId={workspaceId} />
-            )}
-            {m.streaming ? (
-              <MarkdownContent
-                text={userMarkdown(m.text)}
-                size="sm"
-                className={isDark ? 'prose-invert' : ''}
-                features={userFeatures}
-              />
-            ) : reviewHead !== undefined ? (
-              <ReviewPromptText
-                text={m.text}
-                head={reviewHead}
-                renderText={(text) => (
-                  <MarkdownContent
-                    text={userMarkdown(text)}
-                    size="sm"
-                    className={isDark ? 'prose-invert' : ''}
-                    features={userFeatures}
-                  />
-                )}
-              />
-            ) : (
-              <CollapsibleUserText contentKey={m.text}>
-                <MarkdownContent
-                  text={userMarkdown(m.text)}
-                  size="sm"
-                  className={isDark ? 'prose-invert' : ''}
-                  features={userFeatures}
-                />
-              </CollapsibleUserText>
-            )}
-          </div>
-        </div>
-        )}
+        ) : plainBubble()}
         </UserMessageLayer>
         </AnimatePresence>
         </div>
@@ -2983,6 +3027,11 @@ function MessageBlockInner({
           </button>
         </div>
       </RevealOnShow>
+      {/* What the turn left, between its answer and the meta line: files changed, then the agents still at work. */}
+      {!isUser && changesReceipt && workspaceId !== undefined && (
+        <DiffReceipt message={m} workspaceId={workspaceId} enter={changesReceiptEnters} />
+      )}
+      {!isUser && rosterSubagents && <MessageSubagents subagents={rosterSubagents} />}
       {!(m.streaming || hideActions || runContinues || editing || confirmRetry) && (
         isUser ? (
           // In a pane transcript the row floats under the message, over the
@@ -3017,7 +3066,7 @@ function MessageBlockInner({
             answer
             pinned={!!pinned && !decorations}
             restVisible={actionsAtRest}
-            time={messageTimes === 'actions' ? formatMessageTime(m.createdAt) : ''}
+            time={messageTimes === 'actions' ? formatMessageTime(finishedAt ?? m.createdAt) : ''}
             copyText={copyText}
             // A failed turn's line has the action; the meta line does not repeat it.
             onRetry={isErrorTail ? undefined : onRetry}
@@ -3127,6 +3176,8 @@ function childAnchorsEqual(
 
 const MessageBlock = React.memo(MessageBlockInner, (prev, next) =>
   prev.m === next.m &&
+  prev.finishedAt === next.finishedAt &&
+  !!prev.changesReceipt === !!next.changesReceipt &&
   (prev.messageTimes ?? 'actions') === (next.messageTimes ?? 'actions') &&
   prev.workspaceId === next.workspaceId &&
   prev.nodeId === next.nodeId &&
@@ -3185,7 +3236,8 @@ const MessageBlock = React.memo(MessageBlockInner, (prev, next) =>
   sameRoster(prev.rosterSubagents, next.rosterSubagents) &&
   prev.highlight === next.highlight,
   // `fresh` is left out on purpose: it is read on mount only and turns false
-  // a second later, which must not re-render every recent message.
+  // a second later, which must not re-render every recent message. So is
+  // `changesReceiptEnters`: the receipt reads it when it mounts.
 );
 
 export { MessageBlock };

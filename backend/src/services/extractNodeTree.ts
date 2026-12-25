@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { BranchBoundaryError, resolveBranchBoundary } from './branchBoundary';
 import { getDb, runInTransaction } from './db';
-import { getWorkspace, listNodes, listEdges, listTrees, listMessages, saveMessage, saveTree, setNodeForkProvenance } from './dbRepository';
+import { getWorkspace, listNodes, listTreeNodes, listEdges, listTrees, listMessages, saveMessage, saveTree, setNodeForkProvenance } from './dbRepository';
 import type { MessageRow } from './dbRepository';
 import { recordStructureChange } from './structureEvents';
 
@@ -101,7 +101,7 @@ export function extractNodeTree(workspaceId: string, nodeId: string, treeId: str
       const root = listNodes(workspaceId).find(node => node.id === nodeId);
       return {
         tree: existing,
-        nodeIds: listNodes(workspaceId).filter(n => n.tree_id === treeId).map(n => n.id),
+        nodeIds: listTreeNodes(workspaceId, treeId).map(n => n.id),
         messages: listMessages(nodeId),
         forkedFromNodeId: root?.forked_from_node_id ?? null,
         inheritedMessageCount: root?.inherited_message_count ?? 0,

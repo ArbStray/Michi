@@ -384,9 +384,7 @@
   color: var(--term-muted);
   font-size: var(--fs-sm);
   font-weight: 500;
-  letter-spacing: var(--ls-caps-wide);
   line-height: 1.5;
-  text-transform: uppercase;
 }
 /* A group named as its page, or as its one row, is not named twice (SettingsSection). */
 .terminal-settings[data-cards] .settings-section[data-title-repeats] > .settings-section__head:not(:has(.settings-section__aside)) { margin-bottom: 0; }
@@ -649,7 +647,7 @@
 /* Fields, choices and sliders take the full width under the row's name, at finger size. */
 .terminal-settings--drawer[data-stacked] .settings-row:has(> .settings-row__control :is(select, [role='combobox'], textarea, input:not([type]), input:is([type='text'], [type='search'], [type='url'], [type='email'], [type='tel'], [type='password'], [type='number']), .ui-segmented, .settings-range)) { grid-template-columns: minmax(0, 1fr); }
 .terminal-settings--drawer[data-stacked] .settings-row:has(> .settings-row__control :is(select, [role='combobox'], textarea, input:not([type]), input:is([type='text'], [type='search'], [type='url'], [type='email'], [type='tel'], [type='password'], [type='number']), .ui-segmented, .settings-range)) > .settings-row__control { justify-content: stretch; }
-.terminal-settings--drawer[data-stacked] .settings-row:has(> .settings-row__control :is(select, [role='combobox'], textarea, input:not([type]), input:is([type='text'], [type='search'], [type='url'], [type='email'], [type='tel'], [type='password'], [type='number']), .ui-segmented, .settings-range)) > .settings-row__control > :not(.settings-row__status) { width: 100%; max-width: 100%; min-width: 0; }
+.terminal-settings--drawer[data-stacked] .settings-row > .settings-row__control > :is(.ui-select, .ui-input, .ui-segmented, .settings-range, .settings-dictation-controls) { width: 100%; max-width: 100%; min-width: 0; }
 /* Text fields at 16px, which iOS does not zoom; not radios, checkboxes or sliders. */
 .terminal-settings--drawer[data-stacked] :is(select, textarea, input:not([type]), input:is([type='text'], [type='search'], [type='url'], [type='email'], [type='tel'], [type='password'], [type='number'])) { min-height: 40px; font-size: max(16px, var(--fs-2xl)); }
 .terminal-settings--drawer[data-stacked] .settings-row .ui-btn { min-height: 40px; }
@@ -661,7 +659,7 @@
 .terminal-settings--drawer[data-stacked] .settings-radio__label { font-size: var(--fs-md); }
 .terminal-settings--drawer[data-stacked] .settings-radio__description { font-size: var(--fs-sm); }
 /* On the drawer's scale, intros, descriptions and notes sit one step below
-   the body (--fs-md), and the uppercase group labels at --fs-xs. */
+   the body (--fs-md), and the group labels at --fs-xs. */
 .terminal-settings--drawer[data-stacked] :is(.settings-section__intro, .settings-section__intro p, .settings-backup__intro p, .settings-section__status,
   .settings-row__note, .settings-history__empty p, .info-tip__text, .remote-machine__sub, .remote-machine__status,
   .remote-machine__sync, .remote-connections__hint) { font-size: var(--fs-sm); }
@@ -739,8 +737,6 @@
   color: var(--term-muted);
   font-size: var(--fs-sm);
   font-weight: 500;
-  letter-spacing: var(--ls-caps-wide);
-  text-transform: uppercase;
 }
 .settings-window__item {
   display: flex;
@@ -909,8 +905,6 @@
   color: var(--term-muted);
   font-size: var(--fs-sm);
   font-weight: 500;
-  letter-spacing: var(--ls-caps-wide);
-  text-transform: uppercase;
 }
 .appearance-preview__frame {
   display: flex;
@@ -959,8 +953,8 @@
   color: var(--term-faint);
   font-size: var(--composer-body-size);
 }
-/* The preview's Send wears the real one's recipe (index.css .ui-btn--primary), so a picked accent shows the ink it gets. */
-.appearance-preview__send { display: grid; place-items: center; width: 22px; height: 22px; background: var(--term-accent-btn-bg); color: var(--term-accent-btn-fg); }
+/* The preview's Send wears the real one's recipe (index.css .ui-btn--primary): the text colour under the page colour, and on the phone layout the accent pair, so a picked accent shows the ink it gets there. */
+.appearance-preview__send { display: grid; place-items: center; width: 22px; height: 22px; background: var(--term-primary-btn-bg); color: var(--term-primary-btn-fg); }
 
 /* Focus lands on the section's heading when it opens; it is not a control. */
 .terminal-settings-heading:focus { outline: none; }

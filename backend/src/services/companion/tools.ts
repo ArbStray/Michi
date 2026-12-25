@@ -24,7 +24,7 @@
  *   (D19);
  *   companion_update_item and companion_edit_goal also in a check-in,
  *   which may snooze, dismiss or restore (never an item the user muted) at
- *   most ten items and change at most three goals, each with a reason,
+ *   most fifty items and change at most three goals, each with a reason,
  *   recorded for its post and its Undo (§2.6.5, §2.6.7, D5: repository
  *   recordRunChange, checkinWrites.ts);
  * - notes and goals a turn writes carry who wrote them (§2.8 T1): `user`
@@ -201,7 +201,7 @@ const COMPANION_MAX_DEEP_READS_PER_TURN = 3;
  * Today items one check-in may change (D5: snooze, dismiss or restore); a
  * call about another item past it is refused. Undo all still reverses them.
  */
-const COMPANION_CHECKIN_MAX_ITEM_CHANGES = 10;
+const COMPANION_CHECKIN_MAX_ITEM_CHANGES = 50;
 /**
  * Cards only the user's own message may lead to (R2.15, rule 9): material
  * never makes the Companion propose a rule, a reminder, a watch or a
@@ -976,8 +976,8 @@ const UPDATE_ACTIONS = ['snooze', 'dismiss', 'mute', 'restore', 'raise', 'lower'
 const RAISE_ACTIONS: readonly string[] = ['raise', 'lower'];
 
 /** What an item's state is at `at`, for the record of a check-in's change (its Undo restores it); a raise from an earlier day is none. */
-const itemState = (item: Pick<CompanionItemDto, 'status' | 'snoozedUntil' | 'raised'>, at: number) =>
-  ({ status: item.status, snoozedUntil: item.snoozedUntil, raised: companionItemRaise(item, at)?.reason ?? null });
+const itemState = (item: Pick<CompanionItemDto, 'version' | 'status' | 'snoozedUntil' | 'raised'>, at: number) =>
+  ({ version: item.version, status: item.status, snoozedUntil: item.snoozedUntil, raised: companionItemRaise(item, at)?.reason ?? null });
 
 const triageItemTool = companionTool({
   name: 'companion_triage_item', label: 'Review Today item',
@@ -1053,9 +1053,10 @@ const updateItemTool = companionTool({
       : input.action === 'raise' ? { action: 'raise', reason: reason! } : { action: input.action };
     let changed = false;
     const item = companionTransaction(() => {
-      const updated = applyItemAction(input.itemId, action, at);
-      changed = !existing || existing.status !== updated.status || existing.snoozedUntil !== updated.snoozedUntil
-        || itemState(existing, at).raised !== itemState(updated, at).raised;
+      const updated = applyItemAction(input.itemId, action, at, existing?.version);
+      changed = (!existing || action.action === 'mute' || existing.version === updated.version)
+        && (!existing || existing.status !== updated.status || existing.snoozedUntil !== updated.snoozedUntil
+          || itemState(existing, at).raised !== itemState(updated, at).raised);
       if (changed && own) {
         recordRunChange({
           runId: own.runId, targetKind: 'item', targetId: updated.id, before: itemState(existing!, at), after: itemState(updated, at),

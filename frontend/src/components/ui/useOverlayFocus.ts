@@ -28,6 +28,7 @@ const openTraps: React.RefObject<HTMLElement | null>[] = [];
 /** Focus lifecycle shared by overlays without prescribing their layout or dismissal. */
 export function useOverlayFocus({
   open,
+  preserveFocus = false,
   panelRef,
   trap = true,
   initialFocus = 'first',
@@ -36,6 +37,8 @@ export function useOverlayFocus({
   restore = 'contained',
 }: {
   open: boolean;
+  /** A non-text chooser may keep the phone keyboard focused outside its panel. */
+  preserveFocus?: boolean;
   panelRef: React.RefObject<HTMLElement | null>;
   trap?: boolean;
   initialFocus?: 'first' | 'panel';
@@ -66,6 +69,7 @@ export function useOverlayFocus({
       if (!current || (current.contains(document.activeElement) && document.activeElement !== current)) return;
       (initialFocus === 'first' ? focusableElements(current)[0] ?? current : current).focus({ preventScroll: true });
     };
+    if (preserveFocus) return;
     if (!deferInitialFocus) { focus(); return; }
     const frame = requestAnimationFrame(focus);
     return () => cancelAnimationFrame(frame);

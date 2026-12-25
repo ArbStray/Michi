@@ -9,6 +9,7 @@ import type { ProjectEdge } from '../../state/chatTypes';
 import { DUR, EASE, TRANSITION } from '../../motion/tokens';
 import { isFreshBranch } from './branchMotion';
 import { Dot } from './primitives';
+import { BranchIcon } from './icons';
 import './paneArrivals.css';
 
 const MAX_TABS = 3;
@@ -58,8 +59,8 @@ export function usePaneArrivals({ scope, panes, focusedPane, edges, enabled, isO
 }
 
 /**
- * One flush list on the strip's right edge, where the new panes are: square,
- * hairline, with a straight accent tick like the sidebar's active row.
+ * One card on the strip's right edge, where the new panes are, in the shell
+ * notices' edge card: their head of icon, title and count, then a row each.
  */
 export function PaneArrivalTabs({ ids, onOpen }: { ids: readonly string[]; onOpen: (id: string) => void }) {
   const previous = useRef(ids);
@@ -89,19 +90,22 @@ function ArrivalList({ ids, previous, onOpen }: {
       initial={{ opacity: 0, x: reduced ? 0 : '100%' }}
       animate={{ opacity: 1, x: 0, transition: TAB_ENTER }}
       exit={{ opacity: 0, x: reduced ? 0 : '100%', transition: TRANSITION.exit }}>
-      <div className="pane-arrivals__head" aria-hidden>
-        <span>{ids.length === 1 ? 'New branch' : 'New branches'}</span>
-        {ids.length > 1 && <span className="pane-arrivals__count">{ids.length}</span>}
+      <div className="shell-notice-head" aria-hidden>
+        <span className="shell-notice-icon-mark pane-arrivals__mark"><BranchIcon /></span>
+        <span className="shell-notice-title">{ids.length === 1 ? 'New branch' : 'New branches'}</span>
+        {ids.length > 1 && <span className="shell-notice-count pane-arrivals__count">{ids.length}</span>}
       </div>
-      {shown.map((id, index) => (
-        <ArrivalRow key={id} fresh={!previous.includes(id)} title={titles[index]} phase={phases[index]}
-          status={statuses[index]} onOpen={() => onOpen(id)} />
-      ))}
-      {hidden.length > 0 && (
-        <button type="button" className="pane-arrival pane-arrival--more"
-          aria-label={`${hidden.length} more new branch${hidden.length === 1 ? '' : 'es'}`}
-          onClick={() => onOpen(hidden[0])}>+{hidden.length} more</button>
-      )}
+      <div className="pane-arrivals__rows">
+        {shown.map((id, index) => (
+          <ArrivalRow key={id} fresh={!previous.includes(id)} title={titles[index]} phase={phases[index]}
+            status={statuses[index]} onOpen={() => onOpen(id)} />
+        ))}
+        {hidden.length > 0 && (
+          <button type="button" className="pane-arrival pane-arrival--more"
+            aria-label={`${hidden.length} more new branch${hidden.length === 1 ? '' : 'es'}`}
+            onClick={() => onOpen(hidden[0])}>+{hidden.length} more</button>
+        )}
+      </div>
     </motion.div>
   );
 }

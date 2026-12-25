@@ -88,7 +88,7 @@ async function checkBackgroundCommands(page: Page, phone: boolean) {
   await expect(line).toHaveText('2 commandsFull build of updated sample UI branch, Wait for sample UI build result');
   await expect(line.locator('[data-spinner]')).toHaveCount(1);
   const spinner = line.locator('[data-spinner]');
-  await expect.poll(() => spinner.evaluate(el => getComputedStyle(el).animationName)).toBe('agentLineSpin');
+  await expect.poll(() => spinner.locator('..').evaluate(el => getComputedStyle(el).animationName)).toBe('tspin');
   await page.evaluate(() => document.fonts.ready);
   await page.locator('.terminal-pane').first().screenshot({ path: test.info().outputPath('background-commands-line.png') });
   await line.getByRole('button').click();

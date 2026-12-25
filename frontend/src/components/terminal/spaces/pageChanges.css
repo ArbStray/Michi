@@ -85,8 +85,9 @@
   background: var(--term-surface); color: var(--term-fg); font: 500 var(--fs-sm)/1 var(--ui-font); cursor: pointer;
 }
 .page-change-prop__actions > button:hover:not(:disabled) { background: var(--term-alt); }
-.page-change-prop__actions > .page-change-primary { border-color: var(--term-accent-btn-bg); background: var(--term-accent-btn-bg); color: var(--term-accent-btn-fg); }
-.page-change-prop__actions > .page-change-primary:hover:not(:disabled) { background: var(--term-accent-btn-hover); }
+/* The primary button's recipe (index.css .ui-btn--primary): the text colour under the page colour; the phone layout keeps the accent pair there. */
+.page-change-prop__actions > .page-change-primary { border-color: var(--term-primary-btn-bg); background: var(--term-primary-btn-bg); color: var(--term-primary-btn-fg); }
+.page-change-prop__actions > .page-change-primary:hover:not(:disabled) { background: var(--term-primary-btn-hover); }
 .page-change-prop__actions > .page-change-quiet { border-color: transparent; background: transparent; color: var(--term-mid); }
 .page-change-prop__actions > button:disabled { opacity: .5; cursor: not-allowed; }
 /* A suggestion answered: the chosen action holds (Dismiss takes a quiet fill), the rest fade while it resolves. */

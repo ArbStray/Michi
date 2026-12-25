@@ -478,10 +478,10 @@ describe('MultiModelRunCard: progress', () => {
     expect(within(rows[1]).queryByTestId('mm-approval')).toBeNull();
     const line = within(rows[0]).getByRole('group', { name: 'Approval needed: Approve Bash?' });
     expect(line.querySelector('.ak')?.textContent).toBe('Run');
-    // The permission slot's own buttons: Deny first, both neutral.
+    // The permission slot's own buttons on the desktop: Allow once first and primary, Deny beside it (owner 2026-12-23).
     expect([...line.querySelectorAll('.bb button')].map((button) => [button.textContent, button.className])).toEqual([
-      ['Deny', 'ui-btn ui-btn--sm t-permission-choice t-permission-choice--deny'],
-      ['Allow once', 'ui-btn ui-btn--sm t-permission-choice'],
+      ['Allow once', 'ui-btn ui-btn--primary ui-btn--sm t-permission-decision t-permission-decision--primary'],
+      ['Deny', 'ui-btn ui-btn--sm t-permission-decision t-permission-decision--secondary'],
     ]);
     fireEvent.click(within(line).getByRole('button', { name: 'Allow once' }));
     await waitFor(() => expect(domainApi.answer).toHaveBeenCalledWith('local', 'wfr_1', 't1:turn:7', 'allow'));
@@ -507,7 +507,7 @@ describe('MultiModelRunCard: progress', () => {
       ['Run', 'wc -l README.md'],
       ['Run', 'wc -l README.md'],
     ]);
-    expect(within(lines[2]).getByRole('button', { name: 'Allow once' }).className).toBe('ui-btn ui-btn--sm t-permission-choice');
+    expect(within(lines[2]).getByRole('button', { name: 'Allow once' }).className).toBe('ui-btn ui-btn--primary ui-btn--sm t-permission-decision t-permission-decision--primary');
     expect(lines[2].getAttribute('aria-label')).toBe('Approval needed: Run: wc -l README.md');
   });
 
@@ -526,12 +526,12 @@ describe('MultiModelRunCard: progress', () => {
     expect(second.querySelector('.line.notice')).toBeNull();
   });
 
-  it('a clamped request expands, points to the branch and keeps Allow once secondary', () => {
+  it('a clamped request expands, points to the branch and keeps the slot\'s Allow once', () => {
     const detail = 'x'.repeat(3_999);
     const { card } = renderCard(run(running(), { approvals: [approval({ title: 'Approve Write?', detail })] }));
     const line = within(card).getByRole('group', { name: 'Approval needed: Approve Write?' });
     expect(line.querySelector('.ak')?.textContent).toBe('Edit');
-    expect(within(line).getByRole('button', { name: 'Allow once' }).className).toBe('ui-btn ui-btn--sm t-permission-choice');
+    expect(within(line).getByRole('button', { name: 'Allow once' }).className).toBe('ui-btn ui-btn--primary ui-btn--sm t-permission-decision t-permission-decision--primary');
     expect(line.textContent).toContain('Long request: check it in the branch');
     const code = within(line).getByRole('button', { name: detail });
     fireEvent.click(code);

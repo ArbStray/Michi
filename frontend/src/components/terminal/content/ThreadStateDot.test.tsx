@@ -91,8 +91,9 @@ describe('ThreadStateDot — Michi’s own kinds', () => {
     expect(arc.getAttribute('stroke')).toBe('var(--term-run)');
     expect(arc.getAttribute('fill')).toBe('none');
     expect(arc.getAttribute('stroke-dasharray')).toBe('16.5 22');
-    // The turn is CSS (desk.css), so prefers-reduced-motion can stop it.
-    expect(arc.getAttribute('class')).toBe('michi-state-dot__spin');
+    // The turn is CSS (michi.css), so prefers-reduced-motion can stop it, on an HTML box, which Electron composites.
+    expect(dot().parentElement!.matches('span.michi-state-dot__spin')).toBe(true);
+    expect(dot().querySelector('.michi-state-dot__spin')).toBeNull();
   });
 
   it('draws a conversation resumed here as an accent dot with a soft ring', () => {

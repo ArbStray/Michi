@@ -8,7 +8,7 @@
 import { useRef } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, render } from '@testing-library/react';
-import { CAPTION_FADE, CAPTION_FILL_FADE, captionClusterInset, captionFadeStart, useCaptionFade } from './captionFade';
+import { CAPTION_FADE, captionClusterInset, captionFadeStart, useCaptionFade } from './captionFade';
 
 type Rect = { left: number; width: number };
 const H = vi.hoisted(() => ({
@@ -155,7 +155,7 @@ describe('useCaptionFade over pane captions', () => {
     return (
       <div className="terminal-topbar">
         <div data-caption-cells="">
-          <div data-caption-fills-layer="" />
+          <div data-pane-caption-fills="" />
           <div data-caption-titles="" ref={layer}>
             <div data-pane-captions="">
               <div data-pane-caption-id="a" />
@@ -180,21 +180,18 @@ describe('useCaptionFade over pane captions', () => {
     return { ...cells, q, inset: (id: string) => q(`[data-pane-caption-id="${id}"]`).style.getPropertyValue('--caption-cluster-inset') };
   }
 
-  it('fades the fills out over CAPTION_FILL_FADE before the cluster, and insets the rightmost caption only', () => {
+  it('insets the rightmost caption only, and leaves the fills unmasked to run on beneath the cluster', () => {
     const { q, inset } = mountCells();
-    const fills = q('[data-caption-fills-layer]');
-    const edge = 1006 + CAPTION_FADE;
-    expect(fills.hasAttribute('data-caption-fill-fade')).toBe(true);
-    expect([fills.style.getPropertyValue('--caption-fill-fade-start'), fills.style.getPropertyValue('--caption-fill-fade-end')])
-      .toEqual([`${edge - CAPTION_FILL_FADE}px`, `${edge}px`]);
     expect([inset('a'), inset('b'), inset('c')]).toEqual(['', '134px', '']);
+    const fills = q('[data-pane-caption-fills]');
+    expect(fills.getAttributeNames()).toEqual(['data-pane-caption-fills']);
+    expect(fills.getAttribute('style')).toBeNull();
   });
 
   it('fades and insets nothing while a docked panel puts the cluster beyond the captions', () => {
     H.layer = { left: 300, width: 700 };
     const { q, inset } = mountCells();
-    expect(q('[data-caption-fills-layer]').hasAttribute('data-caption-fill-fade')).toBe(false);
-    expect(q('[data-caption-fills-layer]').style.getPropertyValue('--caption-fill-fade-end')).toBe('');
+    expect(q('[data-caption-titles]').hasAttribute('data-caption-fade')).toBe(false);
     expect(inset('b')).toBe('');
   });
 });

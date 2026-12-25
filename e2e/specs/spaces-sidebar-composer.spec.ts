@@ -11,7 +11,7 @@ const titles = ['Review the desktop release', 'Plan the next milestone', 'Compar
 
 // DESIGN-v2 §1.2–§1.4: the conversation's history moved from the Pages sidebar into the
 // panel's menu; the panel's composer is the conversation composer, in every area.
-for (const palette of ['bone', 'monokai']) test(`Pages settings, the panel's History and its shared composer in ${palette}`, async ({ page }) => {
+for (const palette of ['bone', 'monokai']) test(`the Pages column, the panel's History and its shared composer in ${palette}`, async ({ page }) => {
   mkdirSync(evidence, { recursive: true });
   await page.setViewportSize({ width: 1520, height: 980 });
   const errors: string[] = [];
@@ -71,18 +71,11 @@ for (const palette of ['bone', 'monokai']) test(`Pages settings, the panel's His
   await expect(page.locator('.home-page')).toBeVisible();
   await openArea(page, 'spaces');
   const sidebar = page.locator('.spaces-side');
-  const settings = sidebar.getByRole('button', { name: 'Pages settings' });
-  const settingsBox = await settings.boundingBox();
-  expect(settingsBox!.y).toBeGreaterThan(850);
-  await settings.click();
-  const settingsPage = page.getByRole('main', { name: 'Pages settings', exact: true });
-  await expect(settingsPage).toBeVisible();
-  await expect(page.getByRole('dialog', { name: 'Settings', exact: true })).toHaveCount(0);
-  await settingsPage.getByRole('button', { name: 'Browse components' }).click();
-  await expect(settingsPage.getByRole('heading', { name: 'Components', exact: true })).toBeVisible();
-  await settingsPage.getByRole('button', { name: 'Back to settings' }).click();
-  await page.screenshot({ path: resolve(evidence, `settings-${palette}.png`), animations: 'disabled' });
-  await settingsPage.getByRole('button', { name: 'Back to Pages' }).click();
+  // The desktop's column ends with All tasks: no Pages settings row under it (owner 2026-12-23).
+  await expect(sidebar.getByRole('button', { name: 'Pages settings' })).toHaveCount(0);
+  await expect(sidebar.locator('.area-side__foot')).toHaveCount(0);
+  await expect(sidebar.locator('.area-side__row').last()).toContainText('All tasks');
+  await page.screenshot({ path: resolve(evidence, `sidebar-${palette}.png`), animations: 'disabled' });
   await page.keyboard.press('ControlOrMeta+j');
   const panel = page.getByRole('complementary', { name: 'Michi', exact: true });
   await expect(panel).toBeVisible();

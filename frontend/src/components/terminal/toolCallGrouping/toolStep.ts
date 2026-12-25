@@ -8,9 +8,10 @@ import { bareToolName } from './toolTitle';
 import { michiCopy, toolKind } from './toolKind';
 import { commandGist, commandHead, commandPhrase, isSimpleCommand } from './commandPhrase';
 import { BUCKET_BASE, intentText, objectOf } from './toolPhrase';
+import { memoByTool } from './toolMemo';
 
 /** A step's name: the agent's words as written, else Michi's fact in the base form ("Edit index.css"). */
-export function stepName(tool: ToolCallState): { text: string; said?: true } {
+export const stepName = memoByTool((tool: ToolCallState): { text: string; said?: true } => {
   const kind = toolKind(tool);
   const intent = kind === 'subagent' ? null : intentText(tool);
   if (intent) return { text: clip(intent, 120), said: true };
@@ -26,7 +27,7 @@ export function stepName(tool: ToolCallState): { text: string; said?: true } {
     return { text: copy ? `${capitalize(copy.verb)} ${copy.object}` : `Use ${bareToolName(tool.title)}` };
   }
   return { text: `${capitalize(BUCKET_BASE[kind])} ${objectOf(tool, kind)}` };
-}
+});
 
 /** A home directory at the start of a path (`/home/me`, `/local/home/me`, `/Users/me`, `C:/Users/me`, `/root`, `~`). */
 const HOME = /^(?:(?:[A-Za-z]:)?\/(?:(?:local\/)?home|Users)\/[^/]+|\/root|~)(?=\/|$)/;
@@ -73,7 +74,7 @@ function pathRoot(parts: readonly string[], abs: string, roots: readonly string[
  * folders, one when the label runs long, so the same file in a worktree and
  * in the main checkout read apart: `Michi/…/terminal/companion`.
  */
-function shortPath(p: string, roots: readonly string[] = []): string {
+export function shortPath(p: string, roots: readonly string[] = []): string {
   const abs = slashed(p);
   const written = abs.split('/').filter(Boolean);
   if (written.length <= 3) return p;

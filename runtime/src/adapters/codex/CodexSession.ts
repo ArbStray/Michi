@@ -714,7 +714,10 @@ export class CodexSession implements AgentSession {
           }
           return { ok: true as const };
         },
-        (error: unknown) => ({ ok: false as const, error }),
+        (error: unknown) => {
+          if (turnPrefix && error instanceof CodexRpcError) this.firstTurnPrefixConsumed = false;
+          return { ok: false as const, error };
+        },
       );
 
       const mainStartResult = await abortable(

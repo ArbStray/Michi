@@ -68,7 +68,7 @@ function PhoneRow({ id, label, sub, icon: Icon, value, tone, status, onClick, ro
       {hasValue && <span id={valueId} className="settings-phone__value" data-tone={tone}>
         {tone && <span className="settings-phone__dot" aria-hidden="true" />}{value}
       </span>}
-      <ChevronRightIcon className="settings-phone__chevron" size="lg" aria-hidden="true" />
+      <ChevronRightIcon className="settings-phone__chevron" aria-hidden="true" />
     </button>
   );
 }

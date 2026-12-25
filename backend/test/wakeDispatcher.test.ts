@@ -460,6 +460,22 @@ describe('WakeDispatcher settles', () => {
     assert.equal(getWake('w2')?.state, 'pending');
   });
 
+  test('a shutdown admission refusal leaves the wake pending without a retry or notice', async () => {
+    owe('w1');
+    const h = harness();
+    h.hub.startError = () => {
+      h.hub.shuttingDown = true;
+      return new TurnGuardError('turn_begin_failed', 'Message not started: the backend is restarting. Please try again.');
+    };
+    h.dispatcher.schedule('w1');
+    await settle();
+    assert.equal(getWake('w1')?.state, 'pending');
+    assert.equal(getWake('w1')?.attempts, 0);
+    assert.equal(h.timers.armed.size, 0);
+    assert.deepEqual(h.notices, []);
+    assert.equal(h.hub.starts.length, 0);
+  });
+
   test('a structure frame settles the wakes of retired targets, and only retiring frames do', async () => {
     owe('w1');
     owe('w2', { targetNodeId: NODE });

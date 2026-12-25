@@ -40,6 +40,11 @@ import PhoneWorkspaces from './WorkspacesPhone';
 import { InlineRenameInput } from '../../ui/InlineRenameInput';
 import './Workspaces.css';
 
+/** When the newest message this window has read of the node was written; 0 for none. */
+function lastMessageAt(node: ChatNodeState): number {
+  return (node.messages || []).reduce((at, message) => Math.max(at, message.createdAt ?? 0), node.releasedLastMessageAt ?? 0);
+}
+
 export function buildCard(p: Project, snapshot: Record<string, ChatNodeState>, streamingIds: ReadonlySet<string>, activeProjectId: string | null): WorkspaceCardData {
   // Page helpers and Meta agent maintenance runs are not the user's conversations; a Bot's are counted in Bot mode.
   const liveIds = p.chatIds.filter((id) => !snapshot[id]?.deletedAt && isSidebarConversationNode(snapshot[id]));
@@ -75,11 +80,10 @@ export function buildCard(p: Project, snapshot: Record<string, ChatNodeState>, s
   for (const id of liveIds) {
     const n = snapshot[id];
     if (!n) continue;
-    for (const m of n.messages || []) {
-      if (m.createdAt && m.createdAt > lastMsgTs) {
-        lastMsgTs = m.createdAt;
-        latestNodeId = id;
-      }
+    const at = lastMessageAt(n);
+    if (at > lastMsgTs) {
+      lastMsgTs = at;
+      latestNodeId = id;
     }
   }
   const lastTreeTs = sortedTrees[0]?.lastActiveAt || 0;
@@ -99,13 +103,9 @@ export function buildCard(p: Project, snapshot: Record<string, ChatNodeState>, s
       (n.title && n.title.trim())
       || ((n.messages?.[0]?.text || '').slice(0, 80).trim());
     if (!title) continue;
-    let ts = 0;
-    for (const m of n.messages || []) {
-      if (m.createdAt && m.createdAt > ts) ts = m.createdAt;
-    }
     nodes.push({
       title,
-      lastActiveAt: ts,
+      lastActiveAt: lastMessageAt(n),
       kind: n.kind === 'digest' ? 'digest' : 'chat',
     });
   }
@@ -170,8 +170,6 @@ const TH_STYLE: React.CSSProperties = {
   fontFamily: 'var(--font-mono, ui-monospace, monospace)',
   fontSize: 'var(--fs-sm)',
   fontWeight: 500,
-  letterSpacing: 'var(--ls-caps)',
-  textTransform: 'uppercase',
   color: 'var(--term-muted)',
   whiteSpace: 'nowrap',
   borderBottom: '1px solid var(--term-line-s)',
@@ -758,7 +756,7 @@ function WorkspaceTableRow({
           )}
           {liveWidth !== null && <AnimatePresence initial={false}>
             {w.streaming > 0 && <GlyphSlot size={liveWidth} gap={10}>
-              <span className="workspaces-live" style={{ color: 'var(--term-run)' }}><Dot color="var(--term-run)" size={6} pulse />LIVE</span>
+              <span className="workspaces-live" style={{ color: 'var(--term-run)' }}><Dot color="var(--term-run)" size={6} pulse />Live</span>
             </GlyphSlot>}
           </AnimatePresence>}
         </span>
@@ -853,7 +851,7 @@ function Metric({ label, value, color, pulse }: { label: string; value: number; 
       >
         {value}
       </span>
-      <span style={{ textTransform: 'uppercase', letterSpacing: 'var(--ls-caps)', fontSize: 'var(--fs-2xs)' }}>{label}</span>
+      <span style={{ fontSize: 'var(--fs-2xs)', fontWeight: 500 }}>{label}</span>
     </span>
   );
 }

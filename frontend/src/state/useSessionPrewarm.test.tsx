@@ -8,11 +8,12 @@ import type { ChatNodeState } from './chatTypes';
 
 vi.mock('../services/api/sessions', () => ({ prewarmSession: vi.fn(async () => {}) }));
 const nodes = { current: {} as Record<string, ChatNodeState> };
+const readNode = (id: string): ChatNodeState | undefined => nodes.current[id];
 const bound = { current: new Set<string>() };
 const boundAt = { current: new Map<string, number>() };
 const originalWidth = window.innerWidth;
 function Pane({ id }: { id: string }) {
-  const prewarm = useSessionPrewarm(nodes, bound, boundAt);
+  const prewarm = useSessionPrewarm(readNode, bound, boundAt);
   return <ComposerShell collapsible onInputActivity={() => prewarm(id)}
     input={<textarea aria-label={id} />} />;
 }

@@ -112,7 +112,7 @@ export function MaintenanceStatus({ backendConnectionId, workspaceId, pendingPro
     <section aria-label="Workspace conversation maintenance" style={{ color: 'var(--term-fg)' }}>
       <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap' }}>
         <div>
-          <p style={{ margin: '0 0 5px', color: 'var(--term-muted)', fontSize: 'var(--fs-xs)', letterSpacing: 'var(--ls-caps)', textTransform: 'uppercase' }}>Conversation maintenance</p>
+          <p className="t-small-heading maintenance-kicker" style={{ margin: '0 0 5px' }}>Conversation maintenance</p>
           <h3 aria-live="polite" style={{ margin: 0, fontSize: 'var(--fs-lg)' }}>{stateLabel}</h3>
           <p style={{ margin: '5px 0 0', color: 'var(--term-muted)', fontSize: 'var(--fs-sm)', maxWidth: 680 }}>{statusDetail}</p>
         </div>

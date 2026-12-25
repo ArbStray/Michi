@@ -213,7 +213,7 @@ export default function MarkdownFeatureTable({
         <button type="button" ref={triggerRef} className="t-icon-btn" aria-label="Table actions"
           title="Table actions" aria-expanded={expanded} aria-controls={expanded ? controlsId : undefined}
           onClick={() => setExpanded(value => !value)}>
-          <MoreIcon size="lg" />
+          <MoreIcon />
         </button>, slots.trigger)}
       {slots && expanded && createPortal(
         <div id={controlsId} role="group" aria-label="Table actions" className="michi-table-controls" data-michi-table-controls>

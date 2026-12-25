@@ -45,7 +45,7 @@ import {
  *
  * Two-tier param model:
  *   ParamSpec is the simplified element shape (string / number / boolean /
- *   array / object). ParamField wraps a ParamSpec with field-level metadata
+ *   array / object / union). ParamField wraps a ParamSpec with field-level metadata
  *   (description, optional, enum). Object shapes use ParamField for each key
  *   so optional/enum work on the field — not on the value type itself.
  */
@@ -53,7 +53,8 @@ import {
 export type ParamPrimitive = "string" | "number" | "integer" | "boolean";
 export interface ParamArray { array: ParamSpec; itemMinLength?: number }
 export interface ParamObjectShape { object: Record<string, ParamField>; additionalProperties?: boolean }
-export type ParamSpec = ParamPrimitive | ParamArray | ParamObjectShape;
+export interface ParamUnion { anyOf: [ParamSpec, ParamSpec, ...ParamSpec[]] }
+export type ParamSpec = ParamPrimitive | ParamArray | ParamObjectShape | ParamUnion;
 
 export interface ParamField {
     type: ParamSpec;
@@ -76,6 +77,7 @@ export type BuiltinToolName = "open_url"
     | "update_workspace_instructions"
     | "update_user_instructions"
     | "edit_skill"
+    | "save_workflow"
     | "edit_custom_agent"
     | "michi_docs"
     | "michi_skills"
@@ -214,7 +216,7 @@ const SCHEDULED_JOB_TOOLS: readonly BuiltinTool[] = [
             "reply appears in one ongoing thread or a new thread each run. The user approves it first only when their " +
             "settings ask for that; if they decline, do not retry unless they ask. Runs use the agent and model from Settings; the user can " +
             "change that on the Scheduled page. Jobs run only while Michi's backend is running. " + SCHEDULE_TIME_GUIDANCE,
-        parameters: { object: { ...JOB_EDITABLE_FIELDS(true), workspaceId: f("string", { optional: true, description: "A remote workspace reference from list_threads with machine: the user there always approves; the creation result returns here." }) } },
+        parameters: { object: { ...JOB_EDITABLE_FIELDS(true), workspaceId: f("string", { optional: true, description: "A remote workspace reference from list_threads with machine: approval follows that machine’s settings (off by default); the creation result returns here." }) } },
     },
     {
         name: "update_scheduled_job",
@@ -432,7 +434,7 @@ const PROPOSE_MULTI_MODEL_PLAN: BuiltinTool = {
         "Propose asking other models in parallel branches when the user asks for other models' views (\"also ask Codex and Gemini\"). " +
         "Call list_ready_models with purpose \"compare\" first and use only its runtime/model ids. Each thread becomes a real branch of this chat: context \"fork\" " +
         "inherits this conversation up to the user's request; \"fresh\" gets only your prompt, so make it self-contained. 1-5 threads, all " +
-        "answering the same prompt. This only shows a plan card: the user may change models and presses Start; then each branch answers " +
+        "answering the same prompt. It starts at once unless approval is required; then the user can change models and press Start. Each branch answers " +
         "with this chat’s permissions to write files, run commands and publish. A read-only synthesis step compares the answers, and Michi posts that synthesis in this thread: present it as it is, " +
         "without rewriting it. End your turn after calling it. Not available inside a branch of a multi-model plan.",
     parameters: {
@@ -616,6 +618,16 @@ export const BUILTIN_TOOLS: readonly BuiltinTool[] = [
             action: f("string", { enum: ["create", "update", "delete", "enable", "disable"] }),
             name: f("string", { description: "The skill name." }),
             content: f("string", { optional: true, description: "Complete SKILL.md for create/update only." }),
+        } },
+    },
+    {
+        name: "save_workflow",
+        description: "Save a reusable workflow, without running it, when the user asks to make, save or keep a workflow (for example, make a workflow for X or turn what I just did into a workflow). Use fromRunId when a finished run in this chat did it; otherwise write the complete script from the conversation using the workflow script API described by propose_workflow. A one-off run needs no save. Exactly one of script or fromRunId is required. Every save needs the user's single-use approval, showing its destination, steps, agents and access, and full script. To change location, ask again with the new location. Available only in a user-sent turn of an ordinary, non-temporary chat.",
+        parameters: { object: {
+            name: f("string", { description: "The workflow name without /: 2-32 lowercase letters, digits and -, starting with a letter." }),
+            location: f("string", { optional: true, enum: ["repo", "personal"], description: "repo is This repo (default when this workspace has a folder); personal is Just me (default otherwise)." }),
+            script: f("string", { optional: true, description: "The complete workflow JavaScript, at most 64 KB. Not with fromRunId." }),
+            fromRunId: f("string", { optional: true, description: "A finished workflow run in this chat (wfr_...), including a built-in template run. Not with script." }),
         } },
     },
     {
@@ -1004,7 +1016,7 @@ export const BUILTIN_TOOLS: readonly BuiltinTool[] = [
             "there. Only for threads that already have a conversation; never the current thread. Find nodeIds " +
             "with list_threads or list_panes. Another machine: a nodeId from a result read there (\"remote:...\") " +
             "sends to that thread; workspaceId instead (a \"remote:...\" workspace from list_threads with machine) " +
-            "starts a new thread there with text as its first message, once the user on that machine allows it. " +
+            "starts a new thread there with text as its first message; approval follows that machine’s settings (off by default). " +
             "There, wait is not available: use wake (a new thread always replies by wake); an offline machine " +
             "gets nothing, now or later; status 'unknown' means no answer came back, and Michi checks by itself: " +
             "do not send again.",
@@ -1146,7 +1158,7 @@ export const CHAT_ONLY_BUILTIN_TOOLS: ReadonlySet<BuiltinToolName> = new Set<Bui
     "send_to_thread",
     "read_settings", "update_settings",
     "update_workspace_instructions",
-    "update_user_instructions", "edit_skill", "edit_custom_agent",
+    "update_user_instructions", "edit_skill", "edit_custom_agent", "save_workflow",
     "manage_threads",
     "show_to_user",
     "propose_multi_model_plan",
@@ -1184,9 +1196,9 @@ const PROPOSE_WORKFLOW: BuiltinTool = {
         "loop, gate and waitFor must be listed in meta.uses. There is no Date.now(), Math.random(), timer, file or network: steps do that. " +
         "Keep prompts short: what every step shares goes in a file each prompt names (one that already says it, or one you write in the " +
         "workspace that Git does not ignore, which a step in a worktree also sees), so each prompt says only its own part; the whole " +
-        "script is written again on every call. " +
-        "Michi checks the script and answers with each problem's path and fix; nothing is created until it passes. This only shows a plan " +
-        "card: the user presses Start. End your turn after calling it; to change the plan, call it again with the whole script and the same " +
+        "script is written again on every call. A one-off run needs no save. When the user asks to make, save or keep a workflow, use save_workflow instead; fromRunId reuses a finished run of this chat, otherwise write its script from the conversation. " +
+        "Michi checks the script and answers with each problem's path and fix; nothing is created until it passes. It starts at once unless " +
+        "approval is required; the result says whether it started or waits for Start. End your turn after calling it; to change a waiting plan, call it again with the whole script and the same " +
         "card updates. Once it runs, inspect_pane { workflowRunId: runId } shows its progress. Not available in an Agent Run.",
     parameters: {
         object: {
@@ -1198,8 +1210,8 @@ const PROPOSE_WORKFLOW: BuiltinTool = {
 
 /**
  * run_workflow, beside propose_workflow and under the same toggle: a saved
- * template (list_workflows) by name. A trusted recipe starts at once, any
- * other shows its plan card (design §9, services/workflows/directRun.ts).
+ * template (list_workflows) by name. Approval is decided centrally
+ * (services/workflows/directRun.ts).
  * `/name` has the agent call it (services/skills/invocation.ts).
  */
 const RUN_WORKFLOW: BuiltinTool = {
@@ -1209,10 +1221,11 @@ const RUN_WORKFLOW: BuiltinTool = {
         "/name, run that one. The recipe's models, limits and argument defaults are defaults: args sets its meta.args, e.g. " +
         "{\"task\": \"the user's request in full\", \"rounds\": 5}; agents gives a role another model or access for this run only, e.g. " +
         "{\"reviewer\": {\"runtime\": \"codex\", \"model\": \"…\"}} (runtimes and models from list_ready_models); limits sets this run's " +
-        "{tokens, wallMin, agents}. The file does not change, and the run card says how this run differs. A recipe the user trusted starts " +
-        "at once (status workflow_started): tell the user and end your turn; its result comes to this chat when it ends. Otherwise it shows " +
-        "the plan card and says why it waits for Start (a built-in template, a version the user has not trusted, a turn that read outside " +
-        "content or did not come from the user, more access or higher limits than the recipe, a model that cannot run now): end your turn. " +
+        "{tokens, wallMin, agents}. The file does not change, and the run card says how this run differs. It starts at once (status " +
+        "workflow_started) unless approval is needed: Ask mode, a turn that read outside content or did not come from the user, an " +
+        "untrusted or changed repo template (including nested ones), a dynamic nested name, more than the recipe allows, or an unavailable model. " +
+        "Settings › Experimental › Workflows need approval restores plan cards except for trusted recipes. " +
+        "The result says whether it started or why it waits for Start. Tell the user and end your turn; its result comes back when it ends. " +
         "Calling it again, or propose_workflow, updates the same card. Once it runs, inspect_pane { workflowRunId: runId } shows its " +
         "progress. Not available in an Agent Run.",
     parameters: {
@@ -1299,7 +1312,7 @@ export function listEnabledBuiltinTools(): readonly BuiltinTool[] {
     const skills = skillsAvailable();
     const multiModel = multiModelToolsEnabled();
     // Settings › Experimental › Workflows, read at call time: the MCP catalogs follow it at their next tools/list.
-    // BUILTIN_TOOLS carries list_workflows, so with it off the list is always filtered, and with it on extended.
+    // BUILTIN_TOOLS carries list_workflows and save_workflow, so with it off the list is always filtered, and with it on extended.
     const scripts = scriptWorkflowsFeature.isEnabled();
     // Settings › Experimental › Agent Runs, read at call time like Workflows.
     const customAgents = customAgentsFeature.isEnabled();
@@ -1308,7 +1321,7 @@ export function listEnabledBuiltinTools(): readonly BuiltinTool[] {
         && (scheduling || !isScheduledJobToolName(tool.name))
         && (skills || (tool.name !== "michi_skills" && tool.name !== "edit_skill"))
         && (multiModel || !isMultiModelToolName(tool.name))
-        && (scripts || tool.name !== "list_workflows")
+        && (scripts || (tool.name !== "list_workflows" && tool.name !== "save_workflow"))
         && (customAgents || tool.name !== "edit_custom_agent"));
     if (!scripts) return enabled;
     return [...enabled.map((tool) => SCRIPT_RUN_PANE_TOOLS.get(tool.name) ?? tool), PROPOSE_WORKFLOW, RUN_WORKFLOW];
@@ -1350,7 +1363,7 @@ function spawnAgentDefinition(canBranch: boolean): SharedToolDefinition {
         + 'end your turn instead of waiting, and add no Watch. Runs spawned with wake in one turn share one wake, after all of them end. '
         + 'A Run ends with its turn, so a Run that spawns another uses the default wait and wait_agent untilTerminal. '
         + 'notify tells the user when the Run ends, and detach reports nowhere.', parameters: { object: {
-        workspaceId: f('string', { optional: true, description: 'A remote workspace reference from list_threads with machine. Starts a top-level Run there after its user approves. Target settings resolve taskClass/profile/agentId; omit for its default. Only task, title, selectors, access, writable and completionMode wake (default) or detach apply.' }),
+        workspaceId: f('string', { optional: true, description: 'A remote workspace reference from list_threads with machine. Starts a top-level Run there; approval follows that machine’s settings (off by default). Target settings resolve taskClass/profile/agentId; omit for its default. Only task, title, selectors, access, writable and completionMode wake (default) or detach apply.' }),
         surface: f('string', { optional: true, enum: canBranch ? ['headless', 'thread'] : ['headless'], description: canBranch ? 'headless (default): an Agent Run. thread: branch chats, as spawn_branches made them.' : 'Defaults to headless.' }),
         ...(canBranch ? { topics: f(BRANCH_TOPIC, { optional: true, description: 'With surface thread: the branches, each a title and a self-contained prompt. Instead of title and task.' }) } : {}),
         taskClass: f('string', { optional: true, description: 'A task class of the chat\'s delegation policy.' }),
@@ -1399,31 +1412,26 @@ export const AGENT_RUN_TOOL_DEFINITIONS: Record<AgentRunToolName, SharedToolDefi
         watchId: requiredId(), addRunIds: f({ array: 'string', itemMinLength: 1 }, { optional: true, minItems: 1 }), condition: optionalObject(),
     } } },
     propose_delegation_policy: {
-        description: 'When the user says which work to keep handing to another agent (for example "send simple research to Codex"), '
-            + 'propose it as a delegation policy. This only shows a card: nothing applies until the user confirms it there, and from then on '
-            + 'spawn_agent takes {taskClass, task} for each rule. End your turn after proposing; to change it, propose the whole policy again. '
-            + 'Use runtime and model ids from list_ready_models.',
+        description: 'When the user says which work to keep handing to another agent, propose one rule change at a time; the other rules stay. '
+            + 'Nothing applies until the user confirms the card. After confirmation, spawn_agent takes {taskClass, task} for each rule. '
+            + 'The taskClass review is also used by conversations Today opens to review a CR: "from now on use model X for reviews" means upsert the review rule. '
+            + 'End your turn after proposing. Built-in subagent mode and limits are set only in Settings › Delegation. Use runtime and model ids from list_ready_models.',
         parameters: { object: {
-            scope: f('string', { optional: true, enum: ['workspace', 'user', 'chat'], description: 'workspace (default): this workspace; user: every workspace; chat: only this chat.' }),
-            policy: f({ object: {
-                profiles: f({ object: {}, additionalProperties: true }, { description: 'By name, e.g. {"codex-quick": {"runtimeId": "codex", "modelId": "...", "reasoning": "xhigh", "serviceTier": "ultrafast"}}; omitted fields take the runtime\'s defaults.' }),
-                rules: f({ array: { object: {
-                    taskClass: f('string', { description: 'lowercase snake_case, e.g. simple_research.' }),
-                    profile: f('string', { description: 'A name in profiles.' }),
-                    access: f('string', { enum: ['read', 'worktree', 'folder', 'full'], description: 'The access ceiling: read reads only; worktree writes in a Git worktree for review; folder writes in place, ignored files too; full may also write the home and temp folders. Without access a Run uses a worktree with Git, in place without Git (a worktree ceiling reads only without Git).' }),
-                    writable: f({ array: 'string' }, { optional: true, description: 'With worktree or folder: the folders relative to the workspace this rule may write; omitted, the whole folder.' }),
-                    worktreeBase: f('string', { optional: true, enum: ['checkout', 'head'], description: 'For Runs placed in a worktree: checkout includes uncommitted changes (default) and head starts from the last commit.' }),
-                    when: f('string', { optional: true, description: 'When work belongs to this class, in the user\'s words.' }),
-                } } }, { minItems: 1 }),
-                nativeSubagents: f('string', { optional: true, enum: ['prompt', 'redirect'], description: 'With redirect, Claude blocks Agent and Task calls and directs you to spawn_agent. Other runtimes receive instructions to use spawn_agent. Default prompt.' }),
-                limits: f({ object: {
-                    maxConcurrentPerChat: f('integer', { optional: true, minimum: 1 }),
-                    maxWallTimeMs: f('integer', { optional: true, minimum: 60_000 }),
-                    maxAttempts: f('integer', { optional: true, minimum: 1 }),
-                    maxTokens: f('integer', { optional: true, minimum: 1_000 }),
-                } }, { optional: true }),
-                guidance: f('string', { optional: true, description: 'Anything else the user said about delegating.' }),
-            } }),
+            scope: f('string', { optional: true, enum: ['workspace', 'user', 'chat'], description: "default: the layer this chat's policy comes from; workspace: this workspace; user: every workspace; chat: only this chat." }),
+            change: f({ anyOf: [
+                { object: { upsert: f({ object: {
+                    taskClass: f('string', { description: 'lowercase snake_case, e.g. review or simple_research.' }),
+                    profile: f({ anyOf: ['string', { object: {
+                        runtimeId: requiredId(), modelId: requiredId(),
+                        reasoning: optionalString(), serviceTier: optionalString(),
+                    }, additionalProperties: false }] }, { description: 'A profile name in the target layer, or an inline runtimeId/modelId with optional reasoning and serviceTier. Identical profiles are reused.' }),
+                    access: f('string', { enum: ['read', 'worktree', 'folder', 'full'], description: 'Access ceiling: read reads only; worktree writes in a Git worktree; folder writes in place, ignored files too; full may also write home and temp folders.' }),
+                    writable: f({ array: 'string' }, { optional: true, description: 'With worktree or folder: writable folders relative to the workspace; omitted, the whole folder.' }),
+                    worktreeBase: f('string', { optional: true, enum: ['checkout', 'head'], description: 'checkout includes uncommitted changes (default); head starts from the last commit.' }),
+                    when: f('string', { optional: true, description: "When work belongs to this class, in the user's words." }),
+                }, additionalProperties: false }) }, additionalProperties: false },
+                { object: { remove: f('string', { description: 'An existing taskClass. To remove the last rule, turn delegation off in Settings › Delegation.' }) }, additionalProperties: false },
+            ] }, { description: 'Exactly one upsert or remove. An upsert replaces the matching taskClass or adds it; other rules and layer settings stay.' }),
         } },
     },
 };

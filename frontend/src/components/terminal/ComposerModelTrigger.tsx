@@ -5,7 +5,7 @@ import { touchTypingField } from '../../hooks/useKeyboardInset';
 import { useWidthSettle } from '../../motion/useWidthSettle';
 import type { AgentCapabilities, AgentModelInfo, AgentProviderInfo, AgentStatus } from '../../services/api';
 import type { ResolvedNodeBinding } from '../../state/nodeBindingResolution';
-import { BoltIcon, ClaudeMarkIcon, CpuIcon, GeminiMarkIcon, KiroMarkIcon, OpenAIMarkIcon, type IconComponent } from './icons';
+import { BoltIcon, ClaudeMarkIcon, ClockIcon, CpuIcon, GeminiMarkIcon, KiroMarkIcon, OpenAIMarkIcon, type IconComponent } from './icons';
 import { EffortGauge } from './EffortGauge';
 import { GlyphSlot, GlyphSwap, LabelSwap } from './agentBlockMotion';
 import { REASONING_LABELS, composerGlyphPx, composerMenuBelowEdge, composerMenusOpenBelow, type PaneMenuAnchor } from './PaneComposerToolbarLeft';
@@ -24,6 +24,8 @@ interface ComposerModelTriggerProps {
   toolbarTier: 0 | 1 | 2;
   agentStatus: AgentStatus | null;
   resolvedBinding: ResolvedNodeBinding;
+  /** The bound reply, before a deferred composer selection is resolved. */
+  runningBinding?: ResolvedNodeBinding;
   catalogCapabilities: AgentCapabilities | null;
   providerModels: readonly AgentModelInfo[];
   providers?: readonly AgentProviderInfo[];
@@ -48,7 +50,10 @@ interface ComposerModelTriggerProps {
   markOnly?: boolean;
 }
 
-export function ComposerModelTrigger({ toolbarTier, agentStatus, resolvedBinding, catalogCapabilities, providerModels, providers, isStreaming, locked = false, modelMenuOpen = false, onOpenModelMenu, switchHint, ultracode, serviceTier, inTray = false, markOnly = false }: ComposerModelTriggerProps) {
+export function ComposerModelTrigger({ toolbarTier, agentStatus, resolvedBinding, runningBinding, catalogCapabilities, providerModels, providers, locked = false, modelMenuOpen = false, onOpenModelMenu, switchHint, ultracode, serviceTier, inTray = false, markOnly = false }: ComposerModelTriggerProps) {
+  const pending = !locked && runningBinding && (runningBinding.runtime !== resolvedBinding.runtime
+    || runningBinding.provider !== resolvedBinding.provider || runningBinding.model !== resolvedBinding.model
+    || runningBinding.reasoning !== resolvedBinding.reasoning);
   const caps = catalogCapabilities ?? (resolvedBinding.runtime === agentStatus?.runtime ? agentStatus.capabilities : undefined);
   const ultracodeOn = caps?.ultracode === true && ultracode?.enabled === true;
   const ultracodeLabel = ultracodeOn ? ultracode?.available === false ? 'Ultracode on, but unavailable' : 'Ultracode on' : undefined;
@@ -72,6 +77,11 @@ export function ComposerModelTrigger({ toolbarTier, agentStatus, resolvedBinding
   // A locked binding cannot be switched here, so there is nothing to warn about.
   const hint = locked ? undefined : switchHint;
   const title = [[runtimeLabel, modelLabel, effortLabel, tierLabel, ultracodeLabel].filter(Boolean).join(' · '), hint].filter(Boolean).join('. ');
+  const nextTitle = `Next message: ${[runtimeLabel, modelLabel, effortLabel].filter(Boolean).join(' · ')}`;
+  const runningRuntimeLabel = agentStatus?.availableRuntimes?.find((runtime) => runtime.id === runningBinding?.runtime)?.label || runningBinding?.runtime;
+  const runningTitle = runningBinding ? `This reply: ${runningRuntimeLabel} · ${modelDisplayLabel(runningBinding.runtime, runningBinding.model,
+    runningBinding.runtime === resolvedBinding.runtime ? providerModels : [])}` : '';
+  const tooltip = pending ? <>{nextTitle}<br />{runningTitle}</> : title;
   const name = hasModel ? modelLabel : runtimeLabel;
   // Another model: its mark and name swap in place, the dial's needle moves
   // to the effort's place among the new model's levels, a dial or bolt that
@@ -82,18 +92,18 @@ export function ComposerModelTrigger({ toolbarTier, agentStatus, resolvedBinding
   const boltPx = composerGlyphPx('bolt', phone);
 
   return (
-    <HoverTip label={isStreaming ? 'Available when the reply ends' : title}>
+    <HoverTip label={tooltip}>
     <button ref={chipRef} type="button" className={`t-toolbar-chip composer-model-trigger${icon ? ' is-icon' : ''}`} data-compact={compact || undefined}
-      aria-label={`${locked ? 'Model' : 'Model settings'}: ${runtimeLabel}, ${modelLabel}${effortLabel ? `, ${effortLabel} effort` : ''}${tierLabel ? `, ${tierLabel}` : ''}${ultracodeLabel ? `, ${ultracodeLabel}` : ''}${hint ? `. ${hint}` : ''}`}
-      title={title}
+      aria-label={`${locked ? 'Model' : 'Model settings'}: ${runtimeLabel}, ${modelLabel}${effortLabel ? `, ${effortLabel} effort` : ''}${tierLabel ? `, ${tierLabel}` : ''}${ultracodeLabel ? `, ${ultracodeLabel}` : ''}${hint ? `. ${hint}` : ''}${pending ? `. ${nextTitle}. ${runningTitle}` : ''}`}
+      title={pending ? `${nextTitle}\n${runningTitle}` : title}
       aria-haspopup={locked ? undefined : 'dialog'} aria-expanded={locked ? undefined : modelMenuOpen}
-      aria-disabled={isStreaming || locked || undefined}
+      aria-disabled={locked || undefined}
       // A tap leaves focus in the field the phone's keyboard is up for, so
       // the keyboard stays while a model is picked (ComposerModelPicker).
       onMouseDown={(event) => { if (phone && touchTypingField()) event.preventDefault(); }}
       onClick={(event) => {
         event.stopPropagation();
-        if (isStreaming || locked) return;
+        if (locked) return;
         const rect = event.currentTarget.getBoundingClientRect();
         onOpenModelMenu({ x: rect.right, y: composerMenuBelowEdge(event.currentTarget), anchorBottom: rect.top - 6, preferBelow: composerMenusOpenBelow(event.currentTarget),
           align: 'end', trigger: event.currentTarget, keyboard: event.detail === 0 });
@@ -107,6 +117,8 @@ export function ComposerModelTrigger({ toolbarTier, agentStatus, resolvedBinding
       {/* Ultracode is a dot on the mark, and so is a speed tier on the
           icon-only button and a narrow toolbar's chip; the label (aria-label
           and title) names them. */}
+      {/* 02A: a queued pick keeps its runtime mark; the clock in front says it waits for the next message. */}
+      {pending && <ClockIcon className="composer-model-trigger-pending" size={composerGlyphPx('gauge', phone)} aria-hidden="true" />}
       <ModelMark kind={mark} phone={phone} ultracode={ultracodeOn ? ultracode?.available === false ? 'unavailable' : 'on' : undefined} tier={(icon || compact) && !!tier} />
       {!icon && <>
         <LabelSwap k={name}><span className="t-chip-label">{name}</span></LabelSwap>

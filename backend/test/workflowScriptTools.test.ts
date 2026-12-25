@@ -17,6 +17,11 @@ import { proposeWorkflowTool, runWorkflowTool } from '../src/agents/workflowScri
 import { setupWorkflowScriptRunRoutes } from '../src/routes/workflowScripts';
 import { scriptWorkflowsFeature } from '../src/services/workflows/featureGate';
 import { ScriptWorkflowError } from '../src/services/workflows/service';
+import { caller, CALLER, FakeSteps, makeService, OWNER, runOf, setupDb, until } from './helpers/scriptWorkflows';
+import { workflowTurnOrigin } from '../src/services/workflows/turnOrigin';
+import { recordUntrustedSource } from '../src/services/turnTrust';
+import { resolveChatPermissionMode, writeChatPermissionSettings, writeNodePermissionMode } from '../src/services/chatPermissions';
+import { getDb } from '../src/services/db';
 import { offerUiTokenToParent } from '../src/services/uiToken';
 
 const ON = { enableScriptWorkflows: true, enableAgentRuns: true };
@@ -24,10 +29,10 @@ const ON = { enableScriptWorkflows: true, enableAgentRuns: true };
 describe('script workflow tools', () => {
   after(() => { scriptWorkflowsFeature.apply(null); });
 
-  test('off, no tool surface has propose_workflow, run_workflow or workflowRunId; on, they appear without a restart', () => {
+  test('off, no tool surface has propose_workflow, run_workflow, save_workflow or workflowRunId; on, they appear without a restart', () => {
     scriptWorkflowsFeature.apply(null);
     const off = listEnabledBuiltinTools();
-    assert.equal(off.some((tool) => tool.name === 'propose_workflow' || tool.name === 'run_workflow'), false);
+    assert.equal(off.some((tool) => ['propose_workflow', 'run_workflow', 'save_workflow'].includes(tool.name)), false);
     assert.equal('workflowRunId' in off.find((tool) => tool.name === 'inspect_pane')!.parameters.object, false);
     // Agent Runs must be on too.
     scriptWorkflowsFeature.apply({ enableScriptWorkflows: true });
@@ -41,6 +46,9 @@ describe('script workflow tools', () => {
     const run = on.find((tool) => tool.name === 'run_workflow');
     assert.ok(run);
     assert.deepEqual(Object.keys(run.parameters.object), ['name', 'args', 'agents', 'limits']);
+    const save = on.find((tool) => tool.name === 'save_workflow');
+    assert.ok(save);
+    assert.deepEqual(Object.keys(save.parameters.object), ['name', 'location', 'script', 'fromRunId']);
     for (const name of ['inspect_pane', 'read_pane_output', 'wait_pane']) {
       const tool = on.find((candidate) => candidate.name === name)!;
       assert.match(tool.parameters.object.workflowRunId.description ?? '', /from propose_workflow's result/, name);
@@ -48,6 +56,16 @@ describe('script workflow tools', () => {
     }
     scriptWorkflowsFeature.apply(null);
     assert.deepEqual(listEnabledBuiltinTools(), off, 'off again, the catalog is the one before');
+  });
+
+  test('workflow approval preference follows each pref write without changing the feature gate', () => {
+    scriptWorkflowsFeature.apply(ON);
+    assert.equal(scriptWorkflowsFeature.needsApproval(), false);
+    scriptWorkflowsFeature.apply({ ...ON, workflowsNeedApproval: true });
+    assert.equal(scriptWorkflowsFeature.needsApproval(), true);
+    assert.equal(scriptWorkflowsFeature.isEnabled(), true);
+    scriptWorkflowsFeature.apply({ ...ON, workflowsNeedApproval: false });
+    assert.equal(scriptWorkflowsFeature.needsApproval(), false);
   });
 
   test('propose_workflow and run_workflow answer a refusal with each problem, and say when the backend has no workflows', async () => {
@@ -247,5 +265,111 @@ describe('POST /workflow-scripts/:runId/start|edit|cancel|apply|discard|steps/:k
     assert.equal((await post(replace, { key: 't2', pick: { runtimeId: 'kiro' } }, 'alice', '')).status, 403);
     assert.equal((await post(replace, { key: 't2', pick: { runtimeId: 'kiro' } }, 'bob')).status, 404);
     assert.equal(calls.length, before);
+  });
+});
+
+
+describe('propose_workflow automatic start', () => {
+  before(() => setupDb());
+  const script = `export const meta = { name: 'auto', description: 'Automatic run', agents: { worker: { runtime: 'codex' } }, phases: [{ title: 'Work', agents: ['worker'] }] }; phase('Work'); return await agent('hello', { role: 'worker' })`;
+  const userOrigin = () => ({ kind: 'user' as const, typed: null });
+
+  test('a user turn starts directly with the caller model and no recipe', async () => {
+    const { service, hub } = makeService(new FakeSteps(() => 'done'), { turnOrigin: userOrigin });
+    try {
+      const result = await proposeWorkflowTool(caller(), { script }, { propose: service.propose.bind(service), run: service.runTemplate.bind(service), refusal: () => null });
+      const started = JSON.parse(result.content[0].text);
+      assert.equal(started.status, 'workflow_started');
+      assert.match(started.next, /end your turn/i);
+      await until(() => runOf(hub, started.runId).status === 'completed', 'direct run completion');
+      assert.deepEqual(runOf(hub, started.runId).startedBy, { by: 'agent', model: 'claude-opus-5-5' });
+      assert.equal(runOf(hub, started.runId).result, 'done');
+    } finally { await service.close(); }
+  });
+
+  test('reading outside content makes the same user turn wait', async () => {
+    const turnId = 'propose-outside';
+    getDb().prepare(`INSERT INTO turns (turn_id, node_id, assistant_message_id, status, started_at, updated_at) VALUES (?, ?, ?, 'active', 1, 1)`).run(turnId, CALLER, 'outside-answer');
+    recordUntrustedSource({ nodeId: CALLER, turnId }, { tool: 'WebFetch', runtimeId: 'claude' });
+    const { service, hub } = makeService(new FakeSteps(() => 'done'), { turnOrigin: (from) => workflowTurnOrigin(from.nodeId!, from.turnId ?? null) });
+    try {
+      const result = await service.propose({ ...caller(), turnId }, { script });
+      assert.equal(result.status, 'proposed');
+      assert.match(runOf(hub, result.runId).scriptPlan?.needsStart ?? '', /outside content/);
+    } finally { await service.close(); }
+  });
+
+  for (const reason of ['ask', 'setting'] as const) test(`${reason} waits, and changing it affects the next proposal`, async () => {
+    let enabled = true;
+    const { service, hub } = makeService(new FakeSteps(() => 'done'), {
+      turnOrigin: userOrigin,
+      approvalFor: () => ({ needsApproval: reason === 'setting' && enabled, mode: reason === 'ask' && enabled ? 'ask' : 'yolo' }),
+    });
+    try {
+      const waiting = await service.propose(caller(), { script });
+      assert.equal(waiting.status, 'proposed');
+      assert.match(runOf(hub, waiting.runId).scriptPlan?.needsStart ?? '', reason === 'ask' ? /Ask mode/ : /Workflows need approval/);
+      enabled = false;
+      const started = await service.propose(caller(), { script });
+      assert.equal(started.status, 'workflow_started');
+      assert.equal(started.runId, waiting.runId);
+      await until(() => runOf(hub, started.runId).status === 'completed', 'run after approval preference changes');
+    } finally { await service.close(); }
+  });
+
+  test('the global permission mode wins over the chat mode before direct start', async () => {
+    writeNodePermissionMode(CALLER, 'yolo');
+    writeChatPermissionSettings({ global: true, mode: 'ask' });
+    const { service, hub } = makeService(new FakeSteps(() => 'done'), {
+      turnOrigin: userOrigin,
+      approvalFor: (nodeId) => ({ needsApproval: false, mode: resolveChatPermissionMode(nodeId) }),
+    });
+    try {
+      const waiting = await service.propose(caller(), { script });
+      assert.equal(waiting.status, 'proposed');
+      assert.match(runOf(hub, waiting.runId).scriptPlan?.needsStart ?? '', /Ask mode/);
+      writeNodePermissionMode(CALLER, 'ask');
+      writeChatPermissionSettings({ global: true, mode: 'yolo' });
+      const started = await service.propose(caller(), { script });
+      assert.equal(started.status, 'workflow_started');
+      await until(() => runOf(hub, started.runId).status === 'completed', 'global permission direct start');
+    } finally {
+      await service.close();
+      writeChatPermissionSettings({ global: false, mode: 'ask' });
+      writeNodePermissionMode(CALLER, 'ask');
+    }
+  });
+
+  test('Stop cancels a directly started run', async () => {
+    const steps = new FakeSteps(() => 'done');
+    steps.hold = () => true;
+    const { service, hub } = makeService(steps, { turnOrigin: userOrigin });
+    try {
+      const started = await service.propose(caller(), { script });
+      assert.equal(started.status, 'workflow_started');
+      await until(() => steps.heldKeys().length === 1, 'running step');
+      await service.stop(OWNER, started.runId);
+      assert.equal(runOf(hub, started.runId).status, 'cancelled');
+      assert.equal(steps.heldKeys().length, 0);
+    } finally { await service.close(); }
+  });
+
+  test('a directly started run reattaches its in-flight step after restart', async () => {
+    const steps = new FakeSteps(() => 'done');
+    steps.hold = () => true;
+    const first = makeService(steps, { turnOrigin: userOrigin });
+    const started = await first.service.propose(caller(), { script });
+    try {
+      assert.equal(started.status, 'workflow_started');
+      await until(() => steps.heldKeys().length === 1, 'in-flight step');
+    } finally { await first.service.close(); }
+    const second = makeService(steps);
+    try {
+      second.service.resumeAtBoot();
+      await until(() => runOf(second.hub, started.runId).status === 'completed', 'restored run');
+      assert.equal(steps.started.length, 1);
+      assert.equal(steps.calls.filter((call) => call.attached).length, 1);
+      assert.equal(runOf(second.hub, started.runId).result, 'done');
+    } finally { await second.service.close(); }
   });
 });

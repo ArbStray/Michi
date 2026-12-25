@@ -169,7 +169,7 @@ function SideNav({
   return (
     <aside className="profile-sidenav">
       <div className="profile-sidenav__section">
-        <h4>account</h4>
+        <h4>Account</h4>
         <div className="profile-sidenav__items">
           <a className="profile-sidenav__item is-active" href="#">
             <span className="profile-sidenav__caret">▸</span>
@@ -192,7 +192,7 @@ function SideNav({
       </div>
 
       <div className="profile-sidenav__section">
-        <h4>workspace</h4>
+        <h4>Workspace</h4>
         <div className="profile-sidenav__items">
           <a className="profile-sidenav__item" href="#" onClick={(e) => { e.preventDefault(); onNav?.('workspaces'); }}>
             <span className="profile-sidenav__caret" />
@@ -212,7 +212,7 @@ function SideNav({
       </div>
 
       <div className="profile-sidenav__section">
-        <h4>data</h4>
+        <h4>Data</h4>
         <div className="profile-sidenav__items">
           <a className="profile-sidenav__item" href="#" onClick={(e) => { e.preventDefault(); onNav?.('settings'); }}>
             <span className="profile-sidenav__caret" />
@@ -261,13 +261,13 @@ function ProfileHero({
         <div className="phero__meta">
           {email && (
             <>
-              <span className="phero__field"><span className="phero__k">user</span><span className="phero__v">{email}</span></span>
+              <span className="phero__field"><span className="phero__k">User</span><span className="phero__v">{email}</span></span>
               <span className="phero__sep">│</span>
             </>
           )}
-          <span className="phero__field"><span className="phero__k">joined</span><span className="phero__v">Mar 2025</span></span>
+          <span className="phero__field"><span className="phero__k">Joined</span><span className="phero__v">Mar 2025</span></span>
           <span className="phero__sep">│</span>
-          <span className="phero__field"><span className="phero__k">tz</span><span className="phero__v">UTC{deviceUtcOffset()} · {Intl.DateTimeFormat().resolvedOptions().timeZone}</span></span>
+          <span className="phero__field"><span className="phero__k">TZ</span><span className="phero__v">UTC{deviceUtcOffset()} · {Intl.DateTimeFormat().resolvedOptions().timeZone}</span></span>
         </div>
       </div>
       <div className="phero__right">
@@ -330,7 +330,7 @@ function HeatmapCard({ activity }: { activity: ProfileActivity }) {
     <div className="heatmap-card" id="a-activity">
       <div className="heatmap-card__top">
         <div className="heatmap-card__title">
-          <h3>activity</h3>
+          <h3>Activity</h3>
           <em>{formatCompact(activity.totalNodes)} chats · {formatCompact(activity.totalThreads)} threads · {formatCompact(activity.totalMessages)} messages</em>
         </div>
         <div className="seg-toggle" role="tablist" aria-label="Heatmap metric" onKeyDown={onMetricKeyDown}>
@@ -467,7 +467,7 @@ function ApiKeysSection({
   return (
     <div className="profile-section" id="a-keys">
       <div className="profile-section__head">
-        <h2>api keys</h2>
+        <h2>API keys</h2>
         <span className="profile-section__meta">
           stored encrypted · used only when you select the provider
         </span>
@@ -496,7 +496,7 @@ function ApiKeysSection({
 
           {missing.length > 0 && !pending && (
             <div className="keys-add">
-              <label className="keys-add__label">add provider</label>
+              <label className="keys-add__label">Add provider</label>
               <select className="keys-add__select" onChange={onAddSelect} defaultValue="">
                 <option value="" disabled>
                   {saved.length === 0 ? 'select a provider to add…' : 'add another provider…'}
@@ -662,7 +662,7 @@ function AccountSettings({
   return (
     <div className="profile-section">
       <div className="profile-section__head">
-        <h2>account settings</h2>
+        <h2>Account settings</h2>
         <span className="profile-section__meta">theme persists locally · name comes from google</span>
       </div>
 
@@ -776,7 +776,7 @@ function ProfilePageStyles() {
       /* sidenav — sharp, left-accent active state */
       .profile-sidenav { padding: 14px 0; position: sticky; top: 0; align-self: start; display: flex; flex-direction: column; gap: 22px; }
       .profile-sidenav h4 {
-        font-size: var(--fs-xs); letter-spacing: var(--ls-caps-wide); text-transform: uppercase;
+        font-size: var(--fs-xs);
         color: var(--term-muted); font-weight: 500; margin: 0 0 6px 4px;
         font-family: var(--ui-font);
       }
@@ -851,8 +851,7 @@ function ProfilePageStyles() {
       }
       .phero__field { display: inline-flex; align-items: baseline; gap: 6px; }
       .phero__k {
-        color: var(--term-muted); font-size: var(--fs-sm);
-        letter-spacing: var(--ls-caps); text-transform: uppercase;
+        color: var(--term-muted); font-size: var(--fs-sm); font-weight: 500;
       }
       .phero__v { color: var(--term-fg); }
       .phero__sep { color: var(--term-faint); }
@@ -894,9 +893,8 @@ function ProfilePageStyles() {
       }
       .heatmap-card__title { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-width: 0; flex: 1; }
       .heatmap-card__title h3 {
-        font-family: var(--ui-font); font-size: var(--fs-md); font-weight: 600;
-        letter-spacing: var(--ls-caps-wide); text-transform: uppercase;
-        margin: 0; color: var(--term-fg); white-space: nowrap;
+        font-family: var(--ui-font); font-size: var(--fs-md); font-weight: 500;
+        margin: 0; color: var(--term-muted); white-space: nowrap;
         display: flex; align-items: center; gap: 10px;
       }
       .heatmap-card__title h3::before {
@@ -965,16 +963,15 @@ function ProfilePageStyles() {
       }
       .heatmap__legend-scale .heatmap__cell { width: 11px; height: 11px; }
 
-      /* sections — uppercase header w/ accent bar */
+      /* sections — small heading w/ accent bar */
       .profile-section { margin-top: 28px; padding-top: 28px; border-top: 1px solid var(--term-line); scroll-margin-top: 24px; }
       .profile-section__head {
         display: flex; align-items: baseline; gap: 16px;
         flex-wrap: wrap; margin-bottom: 16px;
       }
       .profile-section__head h2 {
-        font-family: var(--ui-font); font-size: var(--fs-md); font-weight: 600;
-        letter-spacing: var(--ls-caps-wide); text-transform: uppercase;
-        margin: 0; color: var(--term-fg); white-space: nowrap;
+        font-family: var(--ui-font); font-size: var(--fs-md); font-weight: 500;
+        margin: 0; color: var(--term-muted); white-space: nowrap;
         display: flex; align-items: center; gap: 10px;
       }
       .profile-section__head h2::before {
@@ -1009,8 +1006,7 @@ function ProfilePageStyles() {
         margin-top: 12px;
       }
       .keys-add__label {
-        font-family: var(--ui-font); font-size: var(--fs-sm);
-        letter-spacing: var(--ls-wide); text-transform: uppercase;
+        font-family: var(--ui-font); font-size: var(--fs-sm); font-weight: 500;
         color: var(--term-muted);
       }
       .keys-add__select {

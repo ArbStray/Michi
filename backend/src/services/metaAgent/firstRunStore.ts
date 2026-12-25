@@ -97,8 +97,10 @@ function supersedeStale(kind: HomeRunKind, ownerUserId: string, workspaceId: str
 
 /** A run whose scheduler run is still going, whether or not it has recorded its decision yet. */
 export function liveHomeRun(kind: HomeRunKind, ownerUserId: string, workspaceId?: string): HomeRunRecord | null {
-  const row = db().prepare(`SELECT h.* FROM meta_agent_home_runs h WHERE h.kind=? AND h.owner_user_id=? AND h.state<>'superseded'
-    ${workspaceId ? 'AND h.workspace_id=?' : ''} AND ${LIVE_RUN} ORDER BY h.created_at DESC LIMIT 1`)
+  // CROSS JOIN starts from the scheduler runs going now, a few at most; the home runs of a kind are hundreds.
+  const row = db().prepare(`SELECT h.* FROM scheduled_job_runs r CROSS JOIN meta_agent_home_runs h ON h.job_id=r.job_id AND h.run_id=r.id
+    WHERE r.status='running' AND h.kind=? AND h.owner_user_id=? AND h.state<>'superseded'
+    ${workspaceId ? 'AND h.workspace_id=?' : ''} ORDER BY h.created_at DESC LIMIT 1`)
     .get(kind, ownerUserId, ...(workspaceId ? [workspaceId] : [])) as RunRow | undefined;
   return row ? runDto(row) : null;
 }
@@ -131,12 +133,16 @@ export function finishedSummaryRun(ownerUserId: string, fingerprint: string): bo
   return latest?.fingerprint === fingerprint;
 }
 
-/** The newest editor pass of a workspace, or of one of its pages, that ended, whatever its outcome; null when none ran. */
-export function lastHomeEdit(workspaceId: string, ownerUserId: string, targetPageId?: string): HomeRunRecord | null {
-  const row = db().prepare(`SELECT * FROM meta_agent_home_runs WHERE kind='home-edit' AND owner_user_id=? AND workspace_id=?
-    AND (? IS NULL OR target_page_id=?) AND state IN ('written','no_change','failed') ORDER BY updated_at DESC, rowid DESC LIMIT 1`)
-    .get(ownerUserId, workspaceId, targetPageId ?? null, targetPageId ?? null) as RunRow | undefined;
-  return row ? runDto(row) : null;
+/** How a page's newest ended editor pass ended, whatever its outcome. */
+export type HomeEditEnd = Pick<HomeRunRecord, 'state' | 'fingerprint' | 'updatedAt'>;
+
+/** The newest ended editor pass of each page of a workspace that had one, by page id. */
+export function lastHomeEdits(workspaceId: string, ownerUserId: string): Map<string, HomeEditEnd> {
+  const rows = db().prepare(`SELECT target_page_id,state,fingerprint,updated_at FROM meta_agent_home_runs WHERE kind='home-edit' AND owner_user_id=?
+    AND workspace_id=? AND state IN ('written','no_change','failed') ORDER BY updated_at, rowid`)
+    .all(ownerUserId, workspaceId) as unknown as Array<Pick<RunRow, 'target_page_id' | 'state' | 'fingerprint' | 'updated_at'>>;
+  // Oldest first, so each page keeps its newest.
+  return new Map(rows.map((row) => [row.target_page_id, { state: row.state, fingerprint: row.fingerprint, updatedAt: row.updated_at }]));
 }
 
 /** An editor pass records the page revision it left, so the next one is due only after the page changes again. */

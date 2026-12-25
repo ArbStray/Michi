@@ -1362,10 +1362,13 @@ function memoized<T>(memo: RecallMemo | undefined, key: string, read: () => T): 
  * it to tell whether a reply repeated what it was given, with `excludeSelf`:
  * the document's own terms do not count toward how common they are (a reply
  * holds every term it repeats, so it would make each one look commoner by
- * one); `memo` shares the index reads of one turn's checks.
+ * one); `memo` shares the index reads of one turn's checks, and `terms`, the
+ * document's own index terms (docTerms), leaves out those of terms it does
+ * not hold.
  */
 export function recallTurnMatch(input: {
   ownerUserId: string; workspaceId: string; query: string; docId: number; now?: number; memo?: RecallMemo; excludeSelf?: boolean;
+  terms?: ReadonlySet<string>;
 }): string[] | null {
   const hit = turnHitsMatching({ ...input, docIds: [input.docId], self: input.excludeSelf ? input.docId : undefined })[0];
   return hit ? hit.matched : null;
@@ -1374,6 +1377,7 @@ export function recallTurnMatch(input: {
 /** recallTurnsMatching's search: the hits among `docIds` that recall's gate passes, with what each matched. */
 function turnHitsMatching(input: {
   ownerUserId: string; workspaceId: string; query: string; docIds: readonly number[]; now?: number; memo?: RecallMemo; self?: number;
+  terms?: ReadonlySet<string>;
 }): RecallHit[] {
   const ownerUserId = typeof input?.ownerUserId === 'string' ? input.ownerUserId.trim() : '';
   if (!ownerUserId || !memoryOn(ownerUserId) || !input.query?.trim() || input.docIds.length === 0) return [];
@@ -1382,7 +1386,7 @@ function turnHitsMatching(input: {
   const only = new Set(input.docIds);
   return rankedSearch(input.query, scope, {
     gate: true, limit: MAX_LIMIT, perConversation: MAX_LIMIT, now: validTime(input.now, Date.now()), atoms: FULL_ATOMS, only, memo: input.memo,
-    self: input.self,
+    self: input.self, held: input.terms,
   });
 }
 
@@ -1423,6 +1427,8 @@ interface GateOptions {
   memo?: RecallMemo;
   /** A document whose own terms do not count toward how common they are (recallTurnMatch's excludeSelf). */
   self?: number;
+  /** Every term the documents in `only` hold (recallTurnMatch's terms): no other term's documents can weigh in what they match. */
+  held?: ReadonlySet<string>;
 }
 
 interface Gated {
@@ -1433,7 +1439,7 @@ interface Gated {
 /** recallSearch's plan, candidates and gate for a non-empty query (see recallSearch); null when no document holds a term of it. */
 function gatedCandidates(text: string, scope: Scope, options: GateOptions): Gated | null {
   const { ownerUserId } = scope;
-  const { gate, atoms: sql, only, memo } = options;
+  const { gate, atoms: sql, only, memo, held } = options;
   const term = (atom: string) => Array.from({ length: sql.binds }, () => `"${atom}"`);
   // Plan: concepts and the distinct index terms (atoms) that find them.
   const atoms: string[] = [];
@@ -1480,7 +1486,11 @@ function gatedCandidates(text: string, scope: Scope, options: GateOptions): Gate
     const anySeeded = seededRows > 0;
     if (anySeeded && span >= COMMON_MIN_DOCS && counts[index] > span * COMMON_SHARE) continue;
     const docs = atomDocs[index];
+    const read = !held || held.has(atoms[index]);
     if (!anySeeded || seededRows + counts[index] <= SEED_ROWS) {
+      seeded[index] = true;
+      seededRows += Math.max(counts[index], 1);
+      if (!read) continue;
       // Signed ids (a memory's negated), each document once.
       const ids = memoized(memo, `docs:${sql.name}:${atoms[index]}:${paramsKey}`, () => {
         const list = (prepareCached(sql.docs).get(...term(atoms[index]), ...params) as { ids: string | null }).ids;
@@ -1494,8 +1504,6 @@ function gatedCandidates(text: string, scope: Scope, options: GateOptions): Gate
         }
         return out;
       });
-      seeded[index] = true;
-      seededRows += Math.max(counts[index], 1);
       for (const signed of ids) {
         const id = Math.abs(signed);
         docs.push(id);
@@ -1506,7 +1514,7 @@ function gatedCandidates(text: string, scope: Scope, options: GateOptions): Gate
         }
         setAtom(candidate, index);
       }
-    } else {
+    } else if (read) {
       const ids = memoized(memo, `rowids:${sql.name}:${atoms[index]}`, () => {
         const list = (prepareCached(sql.rowids).get(...term(atoms[index])) as { ids: string | null }).ids;
         return list ? list.split(',').map(Number) : [];
@@ -1619,9 +1627,12 @@ function gatedCandidates(text: string, scope: Scope, options: GateOptions): Gate
 /** recallSearch for a non-empty query: plan its concepts, find, gate and rank documents (only those in `only`, when given). */
 function rankedSearch(text: string, scope: Scope, options: {
   gate: boolean; limit: number; perConversation: number; now: number; atoms: AtomQueries; only?: ReadonlySet<number>; memo?: RecallMemo; self?: number;
+  held?: ReadonlySet<string>;
 }): RecallHit[] {
   const { limit, perConversation, now } = options;
-  const gated = gatedCandidates(text, scope, { gate: options.gate, atoms: options.atoms, only: options.only, memo: options.memo, self: options.self });
+  const gated = gatedCandidates(text, scope, {
+    gate: options.gate, atoms: options.atoms, only: options.only, memo: options.memo, self: options.self, held: options.held,
+  });
   if (!gated || gated.passed.length === 0) return [];
 
   // Rank the best-covered: memories above conversations (explicit highest), recent and active first.

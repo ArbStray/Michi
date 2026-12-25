@@ -170,8 +170,6 @@
   color: var(--term-muted);
   font-size: var(--fs-xs);
   font-weight: 500;
-  letter-spacing: var(--ls-caps-wide);
-  text-transform: uppercase;
 }
 .michi-cal__day {
   display: flex;

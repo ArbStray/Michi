@@ -176,7 +176,7 @@ export function HistoryRow({ id, icon: Icon, title, query, meta, when, onOpen, s
         {onMenu && <button type="button" className="settings-history__more" aria-label={`More actions for ${title}`} aria-haspopup="menu" aria-expanded={menuOpen} disabled={busy}
           onClick={event => onMenu(event.currentTarget)}><MoreIcon aria-hidden="true" /></button>}
       </span>}
-      {phone && !selecting && <ChevronRightIcon className="settings-history__chevron" size="lg" aria-hidden="true" />}
+      {phone && !selecting && <ChevronRightIcon className="settings-history__chevron" aria-hidden="true" />}
     </span>
   </li>;
 }

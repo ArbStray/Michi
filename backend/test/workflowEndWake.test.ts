@@ -14,6 +14,8 @@
 import { afterEach, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { WorkflowChangesDto } from 'michi-shared';
+import { ParentSessionBusyError } from '../src/agents/requestedTurnStart';
+import type { AgentSession } from '../src/agents/types';
 import type { StartRequestedSelfTurnArgs } from '../src/agents/chatHub';
 import type { ChatTargetUnavailable } from '../src/services/chatTarget';
 import { getDb } from '../src/services/db';
@@ -54,6 +56,7 @@ function harness(opts: {
   apply?: NonNullable<WorkflowExecutors['apply']>;
   openAt?: number | false;
   wakeHub?: ReturnType<typeof recordingWakeHub>;
+  callerActive?: () => boolean;
 } = {}) {
   const changes = { value: opts.changes ?? null };
   const ended: ScriptRunRecord[] = [];
@@ -63,6 +66,10 @@ function harness(opts: {
   const wakes = scriptRunEndWakeHarness(() => service, {
     unavailable: () => opts.unavailable ?? null, openAt: opts.openAt, sessionId: CALLER,
     ...(opts.wakeHub ? { hub: opts.wakeHub } : {}),
+    ...(opts.callerActive ? { ensureSession: async () => {
+      if (opts.callerActive!()) throw new ParentSessionBusyError();
+      return { id: CALLER, runtimeId: 'claude' } as unknown as AgentSession;
+    } } : {}),
   });
   const steps = new FakeSteps(() => 'hi there');
   if (opts.hold) steps.hold = () => true;
@@ -74,6 +81,7 @@ function harness(opts: {
     },
   };
   const { service: runs, hub } = makeService(steps, {
+    ...(opts.callerActive ? { turnOrigin: () => ({ kind: 'user' as const, typed: null }), activeCallerTurnId: () => opts.callerActive!() ? 'direct-active' : null } : {}),
     executors: { thread, apply: opts.apply ?? (async () => changes.value) },
     endWake: {
       owe: (record) => {
@@ -131,6 +139,32 @@ function heldBeginWakeHub() {
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 
 describe('a script run that ended wakes the chat that started it', () => {
+  test('a direct run ends during its proposing turn but its wake waits until the turn ends', async () => {
+    let active = true;
+    let waiting = false;
+    let release: () => void = () => {};
+    const wakeHub = recordingWakeHub();
+    wakeHub.whenFree = async () => {
+      waiting = true;
+      await new Promise<void>((resolve) => { release = resolve; });
+      return 'free';
+    };
+    const h = harness({ callerActive: () => active, wakeHub });
+    const started = await h.runs.propose({ ...caller(), turnId: 'direct-active' }, { script: script("return await thread('talker').say('answer')") });
+    assert.equal(started.status, 'workflow_started');
+    await until(() => h.ended.length === 1 && waiting, 'the end wake waiting for its caller');
+    assert.equal(runOf(h.hub, started.runId).status, 'completed');
+    assert.equal(h.started.length, 0);
+    const wake = getWake(wakeIdOf(h.ended[0]));
+    assert.equal(wake?.state, 'pending');
+    assert.equal(wake?.attempts, 0);
+    active = false;
+    h.runs.callerTurnFinalized({ nodeId: CALLER, turnId: 'direct-active', ownerUserId: OWNER, workspaceId: h.ended[0].workspaceId, outcome: 'completed' });
+    release();
+    await until(() => h.started.length === 1, 'the wake after the caller finishes');
+    assert.match(h.started[0].text, /hi there/);
+  });
+
   test('deliver sends the branch text verbatim with its trust, capped at 48,000 characters', async () => {
     const h = harness({ changes: APPLIED });
     h.steps.answer = () => ' x\n'.repeat(20_000);

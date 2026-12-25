@@ -9,12 +9,12 @@ import type { ChatNodeState, ProjectEdge } from '../../state/chatTypes';
 import { usePrefs } from '../../state/prefs';
 import { Row, RowKebab } from './primitives';
 import { CardCaret, Chevron, CARD_FILL, CARD_FILL_SELECT, PIN_MARK_LEAD, PinMark, sameRowFields } from './ThreadRow';
-import { SIDEBAR_ROW_GEOM, DESKTOP_BRANCH_INDENT, rowPadding, caretKebabClearance } from './sidebarRowStyle';
+import { sidebarRowGeom, rowPadding, caretKebabClearance } from './sidebarRowStyle';
 import type { TreeNode } from '../../state/tree';
 import { branchSubtreeHasUnread, hiddenBranchAttention, isNodeUnread, maxAttention, nodeAttention, type OpenState, type RowAttention } from '../../state/sidebarSelectors';
 import { useWaitingOnYouNodeIds } from '../../state/attention/waitingNodes';
 import { BRANCH_TITLE_CHARS } from '../../state/branchAnchors';
-import { UnreadDot, UNREAD_TITLE_WEIGHT, type UnreadMark } from './UnreadDot';
+import { UnreadDot, unreadTitleWeight, type UnreadMark } from './UnreadDot';
 import { SidebarOpenRail } from './RailAfterglow';
 import { RowAttentionChip, attentionLabel } from './RowAttentionChip';
 import { relativeTime } from '../../lib/relativeTime';
@@ -137,7 +137,7 @@ export default function BranchRow({
       durable: !!(n?.title?.trim()),
       unread: !!n && isNodeUnread(n, focusedNodeId),
       pinnedAt: n?.pinnedAt,
-      updatedAt: n?.lastAssistantAt ?? n?.messages[n.messages.length - 1]?.createdAt ?? 0,
+      updatedAt: n?.lastAssistantAt ?? n?.messages[n.messages.length - 1]?.createdAt ?? n?.releasedLastMessageAt ?? 0,
     };
   }, [nodeId, focusedNodeId]);
   const { title, provisional, durable, unread, pinnedAt, updatedAt: nodeUpdatedAt } = useStructuralSelector(fieldsSelector, sameRowFields);
@@ -174,8 +174,8 @@ export default function BranchRow({
   });
   const reduced = useReducedMotionConfig();
   const [washed, setWashed] = useState(!!reduced);
-  const geom = SIDEBAR_ROW_GEOM;
-  const cardPaddingLeft = rowPadding(geom, baseIndent + depth * (phoneDrawer ? geom.indentStep : DESKTOP_BRANCH_INDENT)).paddingLeft;
+  const geom = sidebarRowGeom(phoneDrawer);
+  const cardPaddingLeft = rowPadding(geom, baseIndent + depth * geom.branchStep).paddingLeft;
   // The current or menu-open row keeps its ⋯ showing, so its right padding
   // keeps the title and state chip from running under it. (A caret, when there
   // is one, already keeps that room.)
@@ -298,7 +298,7 @@ export default function BranchRow({
               }),
           // Match ThreadRow: focus changes the fill, unread changes the title.
           color: unread ? 'var(--term-fg)' : 'var(--term-mid)',
-          fontWeight: unreadMark !== 'none' ? UNREAD_TITLE_WEIGHT : 400,
+          fontWeight: unreadMark !== 'none' ? unreadTitleWeight(geom) : 400,
           fontSize: 'var(--sb-fs, var(--fs-xl))',
           fontFamily: 'var(--ui-font)',
         }}
@@ -336,7 +336,7 @@ export default function BranchRow({
             the dot before the chevron in classic. Kept mid-row so the entrance
             wash stays the first child and the rail the last. */}
         {geom.isCard
-          ? !!pinnedAt && <PinMark gutterLeft={`calc(${cardPaddingLeft} - ${PIN_MARK_LEAD}px)`} />
+          ? !geom.flush && !!pinnedAt && <PinMark gutterLeft={`calc(${cardPaddingLeft} - ${PIN_MARK_LEAD}px)`} />
           : <UnreadDot mark={unreadMark} left={`calc(${1 + depth * 10}px + var(--sb-inset, 0px))`} />}
         {renaming ? (
           <InlineRenameInput
@@ -380,6 +380,8 @@ export default function BranchRow({
             <LabelSwap k={durable ? 'durable' : 'provisional'} layerStyle={provisional ? PROVISIONAL_LABEL_STYLE : undefined}>{title}</LabelSwap>
           </span>
         )}
+        {/* The desktop's star follows the title, as a thread row's does (PinMark). */}
+        {geom.isCard && geom.flush && !!pinnedAt && <PinMark yields={!hasChildren && !paddingClearsKebab} />}
         <RowAttentionChip attention={attention} yields={!(geom.isCard && hasChildren) && !paddingClearsKebab} />
         {/* After the title, so it can't push the title off its indent; see PinMark. */}
         {!geom.isCard && !!pinnedAt && <PinMark />}

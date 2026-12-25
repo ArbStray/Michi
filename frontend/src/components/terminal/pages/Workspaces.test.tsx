@@ -88,8 +88,8 @@ it('labels a running workspace LIVE in the running colour, not waiting on you’
   store.nodes = { 'a-run': running };
   try {
     render(<TerminalWorkspaces onNav={vi.fn()} />);
-    expect(screen.getByText('LIVE').closest('[data-glyph-slot]')).not.toBeNull();
-    expect(screen.getByText('LIVE').style.color).toBe('var(--term-run)');
+    expect(screen.getByText('Live').closest('[data-glyph-slot]')).not.toBeNull();
+    expect(screen.getByText('Live').style.color).toBe('var(--term-run)');
   } finally { store.projects = projects as Project[]; store.nodes = {}; }
 });
 

@@ -273,6 +273,12 @@ function beginTurnRows(
   let seq = (max?.seq ?? -1) + 1;
 
   if (snapshot.userMessage) {
+    const binding = db.get<{ runtime: string | null; provider: string | null; model: string | null }>(
+      'SELECT runtime_id AS runtime, provider_id AS provider, model_id AS model FROM nodes WHERE id = ?', snapshot.nodeId);
+    const message = binding?.runtime && binding.model ? {
+      ...snapshot.userMessage, metadata: { ...snapshot.userMessage.metadata,
+        modelSelection: { runtime: binding.runtime, provider: binding.provider ?? undefined, model: binding.model } },
+    } : snapshot.userMessage;
     saveMessageRow(db, {
       id: snapshot.userMessage.id,
       node_id: snapshot.nodeId,
@@ -280,7 +286,7 @@ function beginTurnRows(
       content: snapshot.userMessage.content,
       blocks: null,
       tool_calls: null,
-      metadata: durableMessageMetadata(snapshot.userMessage),
+      metadata: durableMessageMetadata(message),
       seq: seq++,
       created_at: snapshot.userMessage.createdAt,
     });

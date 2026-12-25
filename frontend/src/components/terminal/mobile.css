@@ -79,6 +79,10 @@
   .terminal-topbar-right { position: relative !important; flex: none; padding: 0 8px !important; gap: 0 !important; transition: opacity var(--t-enter) var(--t-ease); }
   .terminal-topbar-main { margin-right: 0 !important; padding-left: 0 !important; }
   .terminal-topbar { --topbar-title-size: var(--pt-title); }
+  /* A pane caption that shows here (the browser dock's) keeps its title at
+     the caption's size and weight; 14px semibold is the desktop's
+     (index.css .pane-caption__title, which loads later, hence two classes). */
+  .pane-caption .pane-caption__title { font-size: inherit; font-weight: inherit; }
   /* Long crumbs ellipsize before the in-flow right cluster. */
   .terminal-topbar-breadcrumb { margin-left: 0 !important; padding-right: 8px !important; overflow: hidden; }
   /* The drawer overlays the shell: the title stays, the right cluster steps
@@ -327,11 +331,23 @@ html[data-reduce-motion='on'] [data-glyph-slot][data-leaving]:has(> .composer-co
    prefs.tsx writes html[data-phone-text]; no attribute means 's', the
    default, so the first frame is already right. On a phone these replace the
    desktop's Message size, Composer size and sidebar text sizes. 's' and 'm'
-   keep the desktop chrome type scale; 'l' steps it up 1px from md on, so
-   every phone page grows with it, and its three caption steps stay at 12px,
-   the smallest text there is. The composer stays at 16px or more: iOS zooms
-   into a field set smaller. */
+   keep the chrome type scale from lg up and read the four small steps at
+   12px; 'l' steps the scale up 1px from md on, so every phone page grows
+   with it, and its three caption steps stay at 12px, the smallest text
+   there is. The composer stays at 16px or more: iOS zooms into a field set
+   smaller. */
 @media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
+  /* The desktop's four small steps are 13px (index.css :root, owner
+     2026-12-23); the phone keeps 12px. html:root outranks index.css's :root
+     whatever the load order and ties with html[data-phone-text='l'] below,
+     which comes later and so still sets its own --fs-md. Everything on the
+     phone that read :root's value inherits this one: presets 's' and 'm',
+     a drawer's header and a Pages view (the two the drawer rule below
+     leaves out), and every sheet, menu and toast outside a drawer. */
+  html:root { --fs-2xs: 12px; --fs-xs: 12px; --fs-sm: 12px; --fs-md: 12px; }
+  /* A box the desktop made 1px taller for its 13px text keeps its height here
+     (html, so the rule wins wherever its sheet loads). */
+  html .michi-app-badge { line-height: 14px; }
   html {
     --pt-body: 14px; --pt-composer: 16px; --pt-title: 14px; --pt-row: 14px;
     --pt-sub: 12px; --pt-tab: 12px; --pt-icon: 16px; --pt-switch: 18px;
@@ -348,7 +364,7 @@ html[data-reduce-motion='on'] [data-glyph-slot][data-leaving]:has(> .composer-co
   }
   /* A drawer fills the phone and is read at arm's length, so its body reads a
      step above the preset: +3px for md to xl (+2px at 's', whose chrome is
-     the desktop's smallest). The caption steps, 2xs to sm, keep the sizes
+     the smallest). The caption steps, 2xs to sm, keep the sizes
      they had wherever those were 12px or more, and read at 12px where they
      were smaller. 2xl and up stay the preset's own. DrawerShell marks its
      panel data-phone. The header keeps the preset's sizes, so its title has
@@ -385,6 +401,111 @@ html[data-reduce-motion='on'] [data-glyph-slot][data-leaving]:has(> .composer-co
   .terminal-shell[data-sidebar-layout='overlay'] .terminal-sidebar .t-row-hover { min-height: 44px; }
 }
 
+/* Small headings (owner 2026-12-23): the desktop sets them in sentence case
+   with no tracking, at 500 and --term-muted (index.css .t-small-heading and
+   each heading's own sheet). The phone layout keeps the look it had: caps,
+   the tracking, weight and colour each one had before. One rule per old
+   value; a heading is listed under each value it had. html, so a rule wins
+   wherever its sheet loads. A heading whose words were capitals in the
+   source is sentence case there now and is set in caps here. The phone's own
+   headings (.settings-phone__heading, .ws-phone__section) never changed. */
+@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
+  /* Caps, tracked --ls-caps-wide. */
+  html .michi-section-label__text,
+  html .michi-db-pop__caption,
+  html .michi-db-panel__cap,
+  html .michi-db-col__head .michi-db-group__label,
+  html .michi-doc-caption,
+  html .michi-doc-menu__caption,
+  html .michi-peek__caption,
+  html .michi-cal__weekday,
+  html .mm-picker .mm-picker__runtime,
+  html .terminal-settings[data-cards] .settings-section__title,
+  html .settings-window__heading,
+  html .appearance-preview__title,
+  html .delegation-step__label,
+  html .area-settings__kicker,
+  html .ui-overlay-title,
+  html .t-plan__kicker,
+  html .profile-sidenav h4,
+  html .heatmap-card__title h3,
+  html .profile-section__head h2,
+  html .digest-pane__tag,
+  html .digest-pane__kicker,
+  html .pane-caption__digest,
+  html .topbar-page-label,
+  html .chat-tree__section-label,
+  html .map-card__ribbon-label,
+  html .branches-kicker,
+  html .branches-directory__cap,
+  html .space-outline__cap,
+  html .digest-page__kicker,
+  html .wf-run__label { letter-spacing: var(--ls-caps-wide); text-transform: uppercase; }
+  /* Caps, tracked --ls-caps. */
+  html .artifacts-group__label,
+  html .home-card__kind,
+  html .settings-history__message h4,
+  html .phero__k,
+  html .gate-field-label,
+  html .setup-state-chip,
+  html .chat-tree__archived-toggle,
+  html .digest-list__tag,
+  html .maintenance-kicker,
+  html .wf-run__group-title,
+  html .wf-run__status,
+  html .map-zoom-fit { letter-spacing: var(--ls-caps); text-transform: uppercase; }
+  /* Tracked --ls-caps, in the case it is written in: the upload progress line. */
+  html .t-upload-progress__head { letter-spacing: var(--ls-caps); }
+  /* Caps, tracked --ls-wide. */
+  html .t-inherited-divider,
+  html .t-handoff-receipt__line,
+  html .t-handoff-receipt__body dt,
+  html .keys-add__label,
+  html .pane-chooser__section,
+  html .t-tag,
+  html .files-pane__section,
+  html .map-selection__label { letter-spacing: var(--ls-wide); text-transform: uppercase; }
+  /* Caps with no tracking. */
+  html .topbar-page-back,
+  html .map-card__merged,
+  html .digest-page__prompt-toggle { text-transform: uppercase; }
+  /* Weight: the ones that set none took their parent's. */
+  html .michi-doc-menu__caption,
+  html .ui-overlay-title,
+  html .t-plan__kicker,
+  html .t-inherited-divider,
+  html .t-handoff-receipt__line,
+  html .t-handoff-receipt__body dt,
+  html .phero__k,
+  html .keys-add__label,
+  html .digest-pane__kicker,
+  html .topbar-page-label,
+  html .map-card__ribbon-label,
+  html .branches-kicker,
+  html .branches-directory__cap,
+  html .space-outline__cap,
+  html .digest-page__kicker,
+  html .digest-page__prompt-toggle,
+  html .gate-field-label,
+  html .setup-state-chip,
+  html .chat-tree__archived-toggle,
+  html .maintenance-kicker,
+  html .pane-chooser__section { font-weight: inherit; }
+  html .artifacts-group__label { font-weight: 400; }
+  html .heatmap-card__title h3,
+  html .profile-section__head h2,
+  html .digest-list__tag,
+  html .wf-run__status,
+  html .files-pane__section { font-weight: 600; }
+  html .digest-pane__tag,
+  html .pane-caption__digest { font-weight: 700; }
+  /* Colour, where the desktop's is now --term-muted. */
+  html .heatmap-card__title h3,
+  html .profile-section__head h2 { color: var(--term-fg); }
+  html .map-card__ribbon-label,
+  html .branches-kicker { color: var(--term-accent-text); }
+}
+
 /* The root shows above and below the app (iOS status-bar band, overscroll):
    paint it the top bar's colour (useThemeColorSync), not the darker --term-bg. */
 @media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
@@ -394,26 +515,32 @@ html[data-reduce-motion='on'] [data-glyph-slot][data-leaving]:has(> .composer-co
 
 /* The notice corner (ShellNotices, index.css) in the phone layout: inset from
    both edges like sonner's phone toasts, and touch-sized controls, the
-   topbar's 44px rows and 40px buttons, with room between Resume and ×. */
+   topbar's 44px rows and 40px buttons, with room between Resume and ×.
+   Each rule starts at .shell-notices: index.css loads after this file, and its
+   own rules for the same classes would win a tie. */
 @media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
-  .shell-notices { right: 8px; width: calc(100vw - 16px); }
-  .shell-notice,
-  .shell-notice-tab {
+  .shell-notices.shell-notices { right: 8px; width: calc(100vw - 16px); }
+  .shell-notices .shell-notice,
+  .shell-notices .shell-notice-tab {
     border-right-width: 1px;
     border-radius: var(--term-composer-radius);
   }
-  .shell-notice { width: 100%; }
-  .shell-notice .ui-btn { min-height: 40px; padding-inline: 14px; }
-  .shell-notice .shell-notice-icon { min-width: 40px; min-height: 40px; }
-  .shell-notice-head .shell-notice-icon { margin: -8px -10px -8px 0; }
-  .shell-notice-tab { height: 44px; padding: 0 14px; }
-  .interrupted-notice-item { min-height: 44px; gap: 12px; padding-block: 6px; }
-  .interrupted-notice-item-title { min-height: 24px; }
-  .interrupted-notice-item-meta { white-space: normal; }
-  .ask-notice-row { min-height: 44px; align-items: center; }
+  /* The stack's width, whatever its words: the stack lines its notices up on the right. */
+  .shell-notices .shell-notice { width: calc(100vw - 16px); }
+  /* A phone on its side is lower than a card with a command: the card scrolls, its buttons stay in reach. */
+  .shell-notices .shell-notice { max-height: calc(100dvh - 72px - env(safe-area-inset-top)); overflow-y: auto; overscroll-behavior: contain; }
+  .shell-notices .shell-notice .ui-btn { min-height: 40px; padding-inline: 14px; }
+  .shell-notices .shell-notice .shell-notice-icon { min-width: 40px; min-height: 40px; }
+  .shell-notices .shell-notice-head .shell-notice-icon { margin: -8px -10px -8px 0; }
+  .shell-notices .shell-notice-tab { height: 44px; padding: 0 14px; }
+  .shell-notices .interrupted-notice-item { min-height: 44px; gap: 12px; padding-block: 6px; }
+  .shell-notices .interrupted-notice-item-title { min-height: 24px; }
+  .shell-notices .interrupted-notice-item-meta { white-space: normal; }
+  /* 48px rows: 44px inside the row's own 2px padding (content-box). */
+  .shell-notices .ask-notice-row { min-height: 44px; align-items: center; }
   /* An approval's title opens its conversation: a 40px target, the line keeps its height
      (its heading lets it out, index.css). */
-  .shell-notice-title-btn { min-height: 40px; margin-block: -8px; }
+  .shell-notices .shell-notice-title-btn { min-height: 40px; margin-block: -8px; }
 }
 
 .mobile-pane-item { transition: background-color var(--t-quick) var(--t-ease), color var(--t-quick) var(--t-ease); }

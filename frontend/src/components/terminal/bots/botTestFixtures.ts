@@ -39,8 +39,8 @@ export function botCatalog(runtime?: string | null, provider?: string | null): R
         { id: `${provider ?? 'pi'}-default`, label: 'Default model', isDefault: true, supportsReasoning: true, supportedReasoningLevels: levels },
       ];
   return { models, capabilities: CAPABILITIES, providers: [
-    { id: 'openai', label: 'OpenAI', keyLabel: 'API key', envVars: [], defaultModel: 'openai-default', supportsReasoning: true },
-    { id: 'anthropic', label: 'Anthropic', keyLabel: 'API key', envVars: [], defaultModel: 'anthropic-default', supportsReasoning: true },
+    { id: 'openai', label: 'OpenAI', keyLabel: 'API key', envVars: [], defaultModel: 'openai-default', supportsReasoning: true, hasKey: true },
+    { id: 'anthropic', label: 'Anthropic', keyLabel: 'API key', envVars: [], defaultModel: 'anthropic-default', supportsReasoning: true, hasKey: true },
   ] };
 }
 

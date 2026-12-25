@@ -44,7 +44,7 @@ import { assertAgentRunTransition, assertWaitingProjection, isTerminalRunStatus 
 import { backendPermissionDenial } from '../agents/runs/agentRunInteractions';
 import { decodeInheritedPermissions, snapshotChatPermissions, type InheritedPermissionSnapshot } from '../agents/runs/inheritedPermissions';
 import { resolveChatApproveForMe, resolveChatPermissionMode } from './chatPermissions';
-import { turnGuard } from './turnGuard';
+import { guardForApprovals, turnGuard } from './turnGuard';
 import { planWaitingRunRestart } from '../agents/runs/agentRunRecovery';
 import { oweWake, pendingRunWakeSql, runHeldByPendingWake, settleOrphanedWakeWatches } from './wakes/wakeStore';
 
@@ -115,7 +115,15 @@ export interface AgentRunProjectionPatch {
   serviceTier?: AgentRunServiceTierV1 | null;
 }
 
-type RunRow = Record<string, any>;
+/** The columns a Run is read from (rowToRun): not its search text, delegation, inherited permissions or applied result. */
+const RUN_COLUMNS = [
+  'id', 'owner_user_id', 'workspace_id', 'definition_id', 'definition_revision', 'effective_definition',
+  'invocation_mode', 'completion_mode', 'parent_run_id', 'parent_attempt_id', 'parent_node_id', 'parent_turn_id',
+  'parent_message_id', 'parent_tool_call_id', 'task', 'context_manifest', 'expected_result', 'execution_environment',
+  'status', 'waiting_reason', 'active_attempt_id', 'result_bundle', 'latest_event_seq', 'created_at', 'started_at',
+  'events_cleared_at', 'completed_at', 'archived_at', 'expires_at', 'service_tier', 'workflow_run_id', 'title',
+] as const;
+type RunRow = Record<(typeof RUN_COLUMNS)[number], any>;
 type AttemptRow = Record<string, any>;
 
 /** Why a failed or cancelled Run stopped: its last Attempt's error. */
@@ -153,6 +161,9 @@ interface CancellableRunRow {
   lease_expires_at: number | null;
   latest_event_seq: number;
 }
+
+/** A list of what changed since a time also brings this much before it: a stamp is taken before its write, and a clock can step back. */
+const CHANGED_SINCE_MARGIN_MS = 60_000;
 
 const EVENT_RETENTION_MS = 7 * 24 * 60 * 60 * 1_000;
 
@@ -238,12 +249,14 @@ export class AgentRunsRepository {
     return withCommandReceipt({ ledgerId: workspaceId, operationId: `agent-run:${operationId}`, request: payload, now: this.now() }, fn);
   }
 
-  private rowToRun(row: RunRow): AgentRunDtoV1 {
+  private rowToRun(row: RunRow, lean = false): AgentRunDtoV1 {
     const definitionId = row.definition_id as string | null;
     const definitionRevision = row.definition_revision as number | null;
+    const effectiveDefinition = JSON.parse(row.effective_definition);
+    if (lean && effectiveDefinition.capabilitySnapshot) effectiveDefinition.capabilitySnapshot.entries = [];
     return parseAgentRunDtoV1({
       version: 1, id: row.id, ownerUserId: row.owner_user_id, workspaceId: row.workspace_id,
-      definitionId, definitionRevision, effectiveDefinition: JSON.parse(row.effective_definition),
+      definitionId, definitionRevision, effectiveDefinition,
       invocationMode: row.invocation_mode, completionMode: row.completion_mode,
       parentRunId: row.parent_run_id, parentAttemptId: row.parent_attempt_id ?? null, parentNodeId: row.parent_node_id,
       parentTurnId: row.parent_turn_id, parentMessageId: row.parent_message_id,
@@ -362,7 +375,7 @@ export class AgentRunsRepository {
     const approveForMe = mode === 'ask' && resolveChatApproveForMe(input.parentNodeId, input.ownerUserId);
     const grants = getDb().prepare('SELECT tool_key FROM chat_permission_grants WHERE node_id = ? ORDER BY tool_key')
       .all(input.parentNodeId) as { tool_key: string }[];
-    return snapshotChatPermissions(mode, grants.map(row => row.tool_key), turnGuard(input.parentNodeId), approveForMe);
+    return snapshotChatPermissions(mode, grants.map(row => row.tool_key), guardForApprovals(input.parentNodeId, turnGuard(input.parentNodeId)), approveForMe);
   }
 
   /** Internal routing of an already committed event. Its Run supplies the owner and direct parent. */
@@ -569,8 +582,8 @@ export class AgentRunsRepository {
     });
   }
 
-  private readableRuns(rows: RunRow[]): AgentRunDtoV1[] {
-    return this.readable(rows, (row) => this.rowToRun(row), this.unreadableRuns, 'Agent Run');
+  private readableRuns(rows: RunRow[], lean = false): AgentRunDtoV1[] {
+    return this.readable(rows, (row) => this.rowToRun(row, lean), this.unreadableRuns, 'Agent Run');
   }
 
   /** A page of rows by id after `afterId`; it reads on past a row left out, so a full page still means more may follow. */
@@ -620,10 +633,19 @@ export class AgentRunsRepository {
       clauses.push('(task_search_text LIKE ? OR agent_name_snapshot LIKE ? OR handoff_search_text LIKE ?)');
       params.push(q, q, q);
     }
+    if (query.changedSince !== undefined) {
+      // Every write a Run shows sets updated_at, except the mark that its events are gone (pruneAgentRunEvents). A
+      // delete that clears a Run's link (parent chat or Run, definition) sets nothing: a window that holds the Run
+      // keeps the link, to something it no longer lists, until it loads again.
+      clauses.push('(updated_at >= ? OR events_cleared_at >= ?)');
+      params.push(query.changedSince - CHANGED_SINCE_MARGIN_MS, query.changedSince - CHANGED_SINCE_MARGIN_MS);
+    }
     const limit = Math.max(1, Math.min(query.limit ?? 50, 100));
-    const page = getDb().prepare(`SELECT * FROM agent_runs WHERE ${clauses.join(' AND ')} AND id > ? ORDER BY id LIMIT ?`);
+    // The page's ids first: sorted with the rows, every page carried all the later Runs' text through the sort.
+    const page = getDb().prepare(`SELECT ${RUN_COLUMNS.join(', ')} FROM agent_runs WHERE id IN (
+      SELECT id FROM agent_runs WHERE ${clauses.join(' AND ')} AND id > ? ORDER BY id LIMIT ?) ORDER BY id`);
     return this.readablePage((afterId, size) => page.all(...params, afterId, size) as RunRow[], query.cursor ?? '', limit,
-      (rows) => this.readableRuns(rows));
+      (rows) => this.readableRuns(rows, query.lean));
   }
 
   listTtlCandidates(ownerUserId: string, workspaceId: string, now: number, limit = 100): AgentRunDtoV1[] {
@@ -637,17 +659,19 @@ export class AgentRunsRepository {
     return this.readableRuns(rows);
   }
 
-  /** Finished worktree Runs that ended by `endedBefore`, by id after `afterId`, whose checkout may still be on disk. */
-  listCheckoutCandidates(ownerUserId: string, workspaceId: string, endedBefore: number, afterId: string | null, limit = 100): AgentRunDtoV1[] {
+  /**
+   * Finished worktree Runs that ended by `endedBefore`, by id after `afterId`, whose checkout may still be on
+   * disk. Only the id and the checkout: most are long gone, and maintenance looks at a page of them every minute.
+   */
+  listCheckoutCandidates(ownerUserId: string, workspaceId: string, endedBefore: number, afterId: string | null, limit = 100): Array<{ id: string; cwd: string }> {
     requireOwner(ownerUserId);
     this.assertWorkspaceOwner(ownerUserId, workspaceId);
-    const page = getDb().prepare(`SELECT * FROM agent_runs WHERE owner_user_id = ? AND workspace_id = ?
+    return getDb().prepare(`SELECT id, json_extract(execution_environment, '$.cwd') AS cwd FROM agent_runs
+      WHERE owner_user_id = ? AND workspace_id = ?
       AND archived_at IS NULL AND status IN ('completed','failed','cancelled') AND completed_at <= ?
       AND workflow_run_id IS NULL AND json_extract(execution_environment, '$.kind') = 'git_worktree'
       AND id > ? AND NOT ${pendingRunWakeSql('agent_runs.id')}
-      ORDER BY id LIMIT ?`);
-    return this.readablePage((after, size) => page.all(ownerUserId, workspaceId, endedBefore, after, size) as RunRow[],
-      afterId ?? '', Math.max(1, Math.min(limit, 100)), (rows) => this.readableRuns(rows));
+      ORDER BY id LIMIT ?`).all(ownerUserId, workspaceId, endedBefore, afterId ?? '', Math.max(1, Math.min(limit, 100))) as Array<{ id: string; cwd: string }>;
   }
 
   archiveRun(ownerUserId: string, runId: string, archivedAt = this.now()): boolean {

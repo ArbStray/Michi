@@ -5,11 +5,10 @@ import type { AssistantBlock } from '../../state/chatTypes';
 import { useBlockSubmissions, type BlockSubmissions } from '../../state/pages/useBlockSubmissions';
 import { DUR, EASE } from '../../motion/tokens';
 import { MichiBlock, UnknownBlock } from './content/page/MichiBlock';
-import { asRichBlock } from './content/page/richRenderers';
-import { list, str } from './content/page/michiPageModel';
 import type { MichiBlockCtx } from './content/page/blockTypes';
 import type { ChatBlockFollowUps } from './chatBlocks/chatBlockFollowUps';
 import type { ChatBlockSend, ChatCardHost } from './chatBlocks/useChatBlockAnswer';
+import { chatAskOf } from './chatBlocks/chatAsk';
 import { ChatFormCard } from './chatBlocks/ChatFormCard';
 import { ChatChoiceCard } from './chatBlocks/ChatChoiceCard';
 import { ChatActionsCard } from './chatBlocks/ChatActionsCard';
@@ -77,23 +76,13 @@ class CardBoundary extends Component<{ block: MichiPageBlock; children: React.Re
   render() { return this.state.failed ? <UnknownBlock block={this.props.block} /> : this.props.children; }
 }
 
-/** One interactive block as its chat card, read as the page renderers read it, so a stored answer keeps its key. */
+/** One interactive block as its chat card. */
 function ChatCard({ block, host }: { block: MichiPageBlock; host: ChatCardHost }) {
-  if (block.type === 'choice') {
-    const question = str(block.question).trim();
-    const options = list(block.options).map(str).filter((option) => option.trim());
-    if (!question || options.length === 0) return <UnknownBlock block={block} />;
-    return <ChatChoiceCard kind="choice" block={block} question={question} options={options} multi={false}
-      preset={typeof block.selected === 'number' ? block.selected : undefined} host={host} />;
-  }
-  const read = asRichBlock(block, 0);
-  if (read?.type === 'form') return <ChatFormCard form={read} host={host} />;
-  if (read?.type === 'poll') {
-    return <ChatChoiceCard kind="poll" block={read} question={read.question} options={read.options}
-      multi={!!read.multi} host={host} />;
-  }
-  if (read?.type === 'actions') return <ChatActionsCard actions={read} host={host} />;
-  return <UnknownBlock block={block} />;
+  const ask = useMemo(() => chatAskOf(block), [block]);
+  if (!ask) return <UnknownBlock block={block} />;
+  if (ask.kind === 'form') return <ChatFormCard form={ask.form} host={host} />;
+  if (ask.kind === 'actions') return <ChatActionsCard actions={ask.actions} host={host} />;
+  return <ChatChoiceCard ask={ask} host={host} />;
 }
 
 /**

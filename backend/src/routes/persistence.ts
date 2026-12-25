@@ -14,13 +14,13 @@ import { refuseBotSettings } from '../services/bots/registry/settings';
 import { writeNodeServiceTier } from '../services/chatServiceTier';
 import { writeDefaultChatServiceTier } from '../services/chatServiceTierPreferences';
 import { writeNodeUltracode } from '../services/chatUltracode';
-import { ATTENTION_PROTOCOL, LEAN_NODE_FIELDS, SERVER_PREF_DEFAULTS, UI_ONLY_SERVER_PREFS, isChatPermissionMode, samePrefValue, isPrefsWrite, type PrefsWrite, type PrefsWriteResult, isChatPermissionSettings, isCheckinNodeId, isServiceTierId } from 'michi-shared';
+import { ATTENTION_PROTOCOL, LEAN_NODE_FIELDS, MAX_OUTLINE_WHOLE_NODES, NODE_OUTLINE_VERSION, SERVER_PREF_DEFAULTS, UI_ONLY_SERVER_PREFS, isChatPermissionMode, samePrefValue, isPrefsWrite, type PrefsWrite, type PrefsWriteResult, isChatPermissionSettings, isCheckinNodeId, isServiceTierId } from 'michi-shared';
 import { getNode } from '../services/dbRepository';
 import {
   listWorkspaces, getWorkspace, saveWorkspace, deleteWorkspace,
   listTrees, saveMessage, getMessageCount,
   loadFullWorkspace, loadAllWorkspaces,
-  loadAllWorkspacesMeta, loadFirstScreenWorkspacesMeta, loadWorkspaceMeta, loadTreeMessageSnapshot, loadTreeMessagePage, MAX_PAGE_MESSAGES,
+  loadAllWorkspacesMeta, loadFirstScreenWorkspacesMeta, loadWorkspaceMeta, loadWorkspaceOutline, loadTreeMessageSnapshot, loadTreeMessagePage, MAX_PAGE_MESSAGES,
   loadMessageToolCalls, MAX_TOOL_CALL_MESSAGES,
   moveTreeToWorkspace,
   getAiGlobalContext, setAiGlobalContext,
@@ -121,13 +121,27 @@ function parseFirstScreen(query: Record<string, unknown>, meta: boolean): { tree
   if (!meta || typeof query.firstTrees !== 'string' || !Number.isSafeInteger(trees) || trees < 1 || trees > MAX_FIRST_SCREEN_TREES) {
     return 'Invalid first screen parameters';
   }
-  if (query.nodes === undefined || query.nodes === '') return { trees, nodeIds: [] };
-  if (typeof query.nodes !== 'string') return 'Invalid first screen parameters';
-  const nodeIds = query.nodes.split(',');
-  if (nodeIds.length > MAX_FIRST_SCREEN_NODES || nodeIds.some((id) => !id || id.length > 256)) {
-    return 'Invalid first screen parameters';
-  }
-  return { trees, nodeIds };
+  const nodeIds = parseNodeIdList(query.nodes, MAX_FIRST_SCREEN_NODES);
+  return nodeIds ? { trees, nodeIds } : 'Invalid first screen parameters';
+}
+
+/** A comma-separated `nodes` list of at most `max` ids (none when absent or empty), or null when it is not one. */
+function parseNodeIdList(raw: unknown, max: number): string[] | null {
+  if (raw === undefined || raw === '') return [];
+  if (typeof raw !== 'string') return null;
+  const nodeIds = raw.split(',');
+  return nodeIds.length > max || nodeIds.some((id) => !id || id.length > 256) ? null : nodeIds;
+}
+
+/**
+ * The threads an outline read (shared/nodeOutline) of one workspace names, or
+ * null when the request does not ask for one in a version this backend knows:
+ * it is answered whole then. A string says what is wrong with it.
+ */
+function parseOutlineRead(query: Record<string, unknown>, meta: boolean): string[] | null | string {
+  const version = Number(query.outline);
+  if (!meta || typeof query.outline !== 'string' || !Number.isSafeInteger(version) || version < 1 || version > NODE_OUTLINE_VERSION) return null;
+  return parseNodeIdList(query.nodes, MAX_OUTLINE_WHOLE_NODES) ?? 'Invalid outline parameters';
 }
 
 export function setupPersistenceRoutes(options: {
@@ -500,13 +514,18 @@ export function setupPersistenceRoutes(options: {
   });
 
   // Get full workspace with all nested data
-  //   ?meta=1 → structure + per-node message_count, no message bodies (the
-  //             structure re-read after a workspace_structure_changed frame).
+  //   ?meta=1 → structure + per-node message_count, no message bodies.
+  //   &outline=V[&nodes=id,id] → the structure re-read after a
+  //             workspace_structure_changed frame: whole rows only for the
+  //             threads named, outlines for the others (shared/nodeOutline).
   router.get('/workspaces/:id', requireWorkspaceOwner, (req, res) => {
     try {
       const userId: string | undefined = requestOwnerUserId(req);
       const meta = req.query.meta === '1' || req.query.meta === 'true';
-      const data = meta ? loadWorkspaceMeta(req.params.id, userId) : loadFullWorkspace(req.params.id, userId);
+      const outline = parseOutlineRead(req.query, meta);
+      if (typeof outline === 'string') return res.status(400).json({ error: outline });
+      const data = outline ? loadWorkspaceOutline(req.params.id, outline, userId)
+        : meta ? loadWorkspaceMeta(req.params.id, userId) : loadFullWorkspace(req.params.id, userId);
       if (!data) return res.status(404).json({ error: 'Workspace not found' });
       res.json(meta ? data : projectMessagesForTransport(data));
     } catch (err) {

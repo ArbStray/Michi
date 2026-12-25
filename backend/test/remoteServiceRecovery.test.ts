@@ -57,7 +57,7 @@ test('inspection matches the saved identity and uses its owning checkout', () =>
 
 const exampleCredentials: RemoteCredentialProvider = {
   name: 'Example SSO', localAction: 'Refresh Example SSO on this computer', localCommand: ['example-login'],
-  remoteCommand: ['example-login', '--remote'], remoteCheckCommand: ['example-sso-status', '--output', 'json'],
+  remoteCommand: ['example-login', '--remote'], remoteMint: null, remoteCheckCommand: ['example-sso-status', '--output', 'json'],
   remoteCredentialError: null, localCredentialError: null,
 };
 

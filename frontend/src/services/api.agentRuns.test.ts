@@ -40,6 +40,20 @@ describe('Agent REST/SSE multi-Backend routing', () => {
     expect(calls.every((call) => call.url.startsWith(backendApiBase('remote-a')))).toBe(true);
   });
 
+  it('asks for the Runs changed since an earlier list, by the time that list carried', async () => {
+    const urls: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      urls.push(String(input));
+      return json(urls.length === 1 ? { runs: [run()], listedAt: 77 } : { runs: [] });
+    }));
+    const { listedAt } = await listAgentRuns({ version: 1, workspaceId: 'remote-ws' });
+    expect(listedAt).toBe(77);
+    // An older backend answers without a time.
+    expect((await listAgentRuns({ version: 1, workspaceId: 'remote-ws', changedSince: listedAt, lean: true })).listedAt).toBeUndefined();
+    const params = urls.map((url) => new URL(url, 'http://localhost').searchParams);
+    expect(params.map((param) => [param.get('changedSince'), param.get('lean')])).toEqual([[null, null], ['77', '1']]);
+  });
+
   it('surfaces a failed request\'s message and status', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({ error: 'not_found' }, { status: 404 })));
     await expect(getAgentRunDetail({ backendConnectionId: 'remote-a', id: 'same-run' })).rejects.toMatchObject({ message: 'not_found', status: 404 });

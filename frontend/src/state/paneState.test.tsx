@@ -137,6 +137,22 @@ describe('pane state', () => {
     harness.unmount();
   });
 
+  it('remembers the chat a Page was opened from, also when it is opened again from itself', async () => {
+    const harness = renderHook(() => useChatStore());
+    await act(async () => { await harness.result.current.createProject('WS'); });
+    let chatId = '';
+    await act(async () => { chatId = (await harness.result.current.createThread()) ?? ''; });
+    act(() => { harness.result.current.focusPane(chatId); });
+    const page = { pageId: 'pg-ctx-1', workspaceId: harness.result.current.activeProject!.id, backendConnectionId: 'local' };
+    let paneId = '';
+    act(() => { paneId = harness.result.current.openPagePane(page); });
+    expect(harness.result.current.paneItems[paneId]).toMatchObject({ originChatNodeId: chatId });
+    expect(harness.result.current.focusedPane).toBe(paneId);
+    act(() => { harness.result.current.openPagePane(page); });
+    expect(harness.result.current.paneItems[paneId]).toMatchObject({ originChatNodeId: chatId });
+    harness.unmount();
+  });
+
   it('destroys a runtime surface only when its pane is explicitly closed', async () => {
     const terminalDestroy = vi.fn();
     window.electron = { terminalCreate: vi.fn(), terminalWrite: vi.fn(), terminalResize: vi.fn(), terminalDestroy } as unknown as NonNullable<typeof window.electron>;

@@ -42,6 +42,8 @@ export interface RedoneMessageSource {
 }
 
 export interface DurableMessageMetadata {
+  /** Model selected at admission; retained for owner-scoped model usage. */
+  modelSelection?: { runtime: string; provider?: string; model: string };
   /** On the first user message sent into a rebuilt runtime context. */
   handoffReceipt?: HandoffReceipt;
   /** This user message answers a block a reply showed; the transcript draws it as one line under that reply, its text a click away. */

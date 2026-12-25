@@ -1,6 +1,6 @@
 import { connectionIdFromApiUrl, serverEntityId } from '../../config/backendIdentity';
 import { backendFetch } from './backendRequest';
-import { isWorkspaceStructureCursor, parseLeanNodeFields, redactRemoteLog, type ProfileActivityDay, type ProfileActivitySnapshot, type WorkspaceStructureCursor } from 'michi-shared';
+import { isWorkspaceStructureCursor, NODE_OUTLINE_VERSION, parseLeanNodeFields, redactRemoteLog, type ProfileActivityDay, type ProfileActivitySnapshot, type WorkspaceStructureCursor } from 'michi-shared';
 import {
   activeBackendApiBase,
   backendApiBase,
@@ -87,9 +87,16 @@ export function takeHydrationStructureCursor(connectionId: string): WorkspaceStr
  * One workspace's structure (no message bodies), for a re-read after a
  * workspace_structure_changed frame. Null when the backend no longer has it;
  * throws when the backend cannot answer (unreachable is not deleted).
+ *
+ * `wholeNodeIds`, when given, asks for an outline read (shared/nodeOutline):
+ * whole rows for those threads (at most MAX_OUTLINE_WHOLE_NODES), outlines
+ * for the others. Only the structure merge takes one; a backend that
+ * predates it answers whole.
  */
-export async function fetchWorkspaceStructure(id: string, signal?: AbortSignal): Promise<unknown | null> {
-  const res = await backendFetch(`${workspaceBackendApiBase(id)}/workspaces/${encodeURIComponent(id)}?meta=1`, { signal });
+export async function fetchWorkspaceStructure(id: string, signal?: AbortSignal, wholeNodeIds?: readonly string[]): Promise<unknown | null> {
+  const named = wholeNodeIds?.map((nodeId) => encodeURIComponent(serverEntityId(nodeId))).join(',');
+  const outline = named === undefined ? '' : `&outline=${NODE_OUTLINE_VERSION}${named ? `&nodes=${named}` : ''}`;
+  const res = await backendFetch(`${workspaceBackendApiBase(id)}/workspaces/${encodeURIComponent(id)}?meta=1${outline}`, { signal });
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(`fetchWorkspaceStructure failed: ${res.status}`);
   return res.json();
@@ -124,7 +131,7 @@ interface WorkspaceMetaOptions {
 }
 
 function workspaceMetaUrl(connectionId: string | undefined, options: WorkspaceMetaOptions): string {
-  const lean = !isLocalConnectionId(connectionId) ? '&lean=1' : '';
+  const lean = isLocalConnectionId(connectionId) && options.firstScreen ? '' : '&lean=1';
   let query = '';
   if (options.firstScreen) {
     const named = options.firstScreen.nodeIds.slice(0, FIRST_SCREEN_NODE_IDS).map(encodeURIComponent).join(',');
@@ -168,8 +175,9 @@ async function workspaceMetaResponse(url: string, signal?: AbortSignal): Promise
  * Lazy-load hydration payload: every workspace's structure + per-node
  * message_count, with NO message bodies. Bodies are fetched per-tree on demand
  * via {@link fetchTreeMessages}. Throws on unreachability so the hydration
- * barrier can retry. A remote connection asks for lean rows: the heavy node
- * fields come with each tree's page.
+ * barrier can retry. It asks for lean rows: the heavy node fields come with
+ * each tree's page. Only the local first screen brings them, for Home and the
+ * visible threads; the full read keeps what that brought (structureMerge).
  *
  * `firstScreen` asks for the first screen only: every workspace, each with its
  * {@link FIRST_SCREEN_TREES} most recent threads, its active one and those of
@@ -331,23 +339,6 @@ export async function fetchNodeWorkspace(
   const body = await res.json() as { workspaceId?: unknown; treeId?: unknown };
   if (typeof body.workspaceId !== 'string' || !body.workspaceId) throw new Error('fetchNodeWorkspace: unexpected answer');
   return { workspaceId: body.workspaceId, treeId: typeof body.treeId === 'string' ? body.treeId : null };
-}
-
-/**
- * A title for the chat made now, from what the user wrote in it, by the call
- * that titles a new chat (backend routes/threadTitles.ts). Stores nothing.
- * Throws with the backend's reason when it can't make one.
- */
-export async function generateChatTitle(nodeId: string, signal?: AbortSignal): Promise<string> {
-  const base = nodeBackendApiBase(nodeId);
-  const res = await backendFetch(`${base}/nodes/${encodeURIComponent(serverEntityId(nodeId, connectionIdFromApiUrl(base)))}/title`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}', signal,
-  });
-  const body = await res.json().catch(() => ({})) as { title?: unknown; error?: unknown };
-  if (!res.ok || typeof body.title !== 'string' || !body.title.trim()) {
-    throw new Error(typeof body.error === 'string' && body.error !== 'not_found' ? body.error : 'Couldn’t make a title');
-  }
-  return body.title.trim();
 }
 
 export interface PersistenceCapabilities {

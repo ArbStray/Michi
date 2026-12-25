@@ -57,7 +57,7 @@ Before a long handoff, save the current goal, verified state, files, decisions a
 | Supplier invoice/account usage | Provider's billing record | Something Michi can infer exactly from every transcript |
 | Settings › Time | How long each thread, Page, mock or file was in front of you (**Today**, **7 days**, **30 days**; by **Item** or **Workspace**) | Model usage, or time an agent worked unseen |
 
-The line under an answer shows its time and what the runtime reported: tokens, else a cost or credits (marked *estimated* when it is an estimate), or *usage unverifiable*. Hover it for the duration, the input/cached/output/reasoning breakdown and the share of context used, where reported. Pi reports a cost only for models whose price it knows. The last answer keeps the line showing; earlier ones show it on hover.
+The line under an answer shows its time and what the runtime reported: tokens, else a cost or credits (marked *estimated* when it is an estimate), or *usage unverifiable*. Hover it for the duration, the input/cached/output/reasoning breakdown and the share of context used, where reported. Pi reports a cost only for models whose price it knows. With a mouse the line shows while the pointer is on its answer, or keyboard focus is in it (the last answer keeps it showing while it counts finished subagents); on a touch screen or a phone the last answer keeps it showing and earlier ones show it on a tap.
 
 Do not add cumulative snapshots as if each were a new increment. Do not invent a token count, price or cost when the runtime did not provide it. Check the actual provider account for billing, model access and current prices.
 

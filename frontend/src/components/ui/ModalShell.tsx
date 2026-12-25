@@ -32,7 +32,7 @@ export interface ModalShellProps {
   /** Set while the modal shows a level inside it: Back (the phone's back
    *  swipe, the system Back) steps back one level instead of closing it. */
   onBack?: () => void;
-  /** Header tag text, uppercased via CSS. Omit for a chrome-less modal. */
+  /** Header title, as written (the phone layout sets it in caps, mobile.css). Omit for a chrome-less modal. */
   title?: React.ReactNode;
   /** Optional glyph before the title: an icon (BranchIcon for move, CompanionGlyph for Michi's own) or a pane-kind mark (± for a diff). */
   titleGlyph?: React.ReactNode;
@@ -390,7 +390,7 @@ function ModalLayers({
           tabIndex={-1}
           role={leaving ? undefined : 'dialog'}
           aria-modal={leaving ? undefined : 'true'}
-          // An explicit aria-label wins over the visible (uppercased, terse)
+          // An explicit aria-label wins over the visible (terse)
           // title, e.g. the diff viewer names itself by file path.
           aria-labelledby={title && !ariaLabel ? titleId : undefined}
           aria-label={ariaLabel}

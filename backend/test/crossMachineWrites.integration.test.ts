@@ -171,6 +171,7 @@ describe('cross-machine writes between two backends (P1)', { timeout: 300_000 },
     workspace('ws-dev-archived', 'Old');
     getDb().prepare('UPDATE workspaces SET archived_at = 1 WHERE id = ?').run('ws-dev-archived');
     devboxMachineId = localMachineId();
+    fs.writeFileSync(path.join(devboxData, 'config.json'), JSON.stringify({ crossMachine: { requireApproval: true } }));
     closeDb();
 
     const port = await freePort();
@@ -185,6 +186,7 @@ describe('cross-machine writes between two backends (P1)', { timeout: 300_000 },
       MICHI_CONFIG_DIR: devboxData,
       MICHI_LOG_DIR: path.join(root, 'devbox-logs'),
       MICHI_ENABLED_RUNTIMES: 'pi',
+      MICHI_AGENT_RUNTIME: 'pi',
       MICHI_SCHEDULED_JOBS: '0',
       TS_NODE_TRANSPILE_ONLY: '1',
     };

@@ -71,7 +71,7 @@ describe('TerminalShell: a workspace home requested from anywhere', () => {
     expect(await screen.findByText('Conversation home')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Navigate back' }));
     expect((await screen.findByTestId('spaces-main')).textContent).toBe('workspace home ws-1');
-    expect(crumb()).toBe('PAGES›rabbitholes');
+    expect(crumb()).toBe('Pages›rabbitholes');
   });
 
   it('switches to Spaces and names the workspace in the crumb with the narrow sidebar closed', async () => {
@@ -83,7 +83,7 @@ describe('TerminalShell: a workspace home requested from anywhere', () => {
     act(() => requestWorkspaceHome({ workspaceId: 'ws-1', backendConnectionId: 'local' }));
     expect((await screen.findByTestId('spaces-main')).textContent).toBe('workspace home ws-1');
     expect(screen.queryByLabelText('Pages navigation')).toBeNull();
-    await waitFor(() => expect(crumb()).toBe('PAGES›rabbitholes'));
+    await waitFor(() => expect(crumb()).toBe('Pages›rabbitholes'));
     expect(readHeldWorkspaceHome()).toBeNull();
     // A narrow window has no rail: the drawer's area row names the current area.
     fireEvent.click(screen.getByRole('button', { name: 'Open sidebar' }));
@@ -98,7 +98,7 @@ describe('TerminalShell: a workspace home requested from anywhere', () => {
 
     act(() => requestWorkspaceHome({ workspaceId: 'ws-1', backendConnectionId: 'local' }));
     expect((await screen.findByTestId('spaces-main')).textContent).toBe('workspace home ws-1');
-    expect(crumb()).toBe('PAGES›rabbitholes');
+    expect(crumb()).toBe('Pages›rabbitholes');
     expect(document.querySelector('[data-workspace="ws-1"]')?.getAttribute('aria-current')).toBe('page');
 
     fireEvent.click(rail('spaces'));

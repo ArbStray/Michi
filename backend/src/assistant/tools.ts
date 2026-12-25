@@ -540,7 +540,7 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
       try {
         results = await runSearch({
           kind: 'keyword', query: input.query, workspaceId: workspace?.id, limit, userId: ctx.ownerUserId ?? undefined,
-          options: { excludeDeletedWorkspaces: true, excludeNavigationDisabled: true, excludeTemporaryChats: true },
+          options: { excludeNavigationDisabled: true, excludeTemporaryChats: true },
         });
       } catch (error) {
         if (error instanceof SearchLimitError) return text(error.message, true);

@@ -548,16 +548,16 @@ describe('claudeEventTranslator', () => {
     assert.deepEqual(emitted.at(-1), { kind: 'context_usage', contextUsagePercentage: 10 });
   });
 
-  test('informational notices of a script lost with an earlier process stay hidden', () => {
+  test('informational notices of a script that failed, was stopped or was lost stay hidden', () => {
     const { emitted, feed } = makeTranslator();
-    for (const reason of ['Claude Code exited before this finished', 'the result never reached the agent']) {
-      feed({ type: 'system', subtype: 'informational', level: 'warning',
-        content: `Code that Claude ran failed with this error: Lost: ${reason}` });
+    for (const content of [
+      'Code that Claude ran failed with this error: Error: /tmp/boot.png: not a text file',
+      'Code that Claude ran failed with this error: Lost: Claude Code exited before this finished',
+      'Code that Claude ran was stopped before it finished.',
+    ]) {
+      feed({ type: 'system', subtype: 'informational', level: 'warning', content });
     }
-    feed({ type: 'system', subtype: 'informational', level: 'warning', content: 'Code that Claude ran failed with this error: ENOENT' });
-    assert.deepEqual(emitted.map((event) => event.kind === 'warning' && event.message), [
-      'Code that Claude ran failed with this error: ENOENT',
-    ]);
+    assert.deepEqual(emitted, []);
   });
 
   test('informational messages ignore lower levels, internal banners and malformed warning content', () => {

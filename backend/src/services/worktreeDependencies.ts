@@ -12,6 +12,7 @@
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { agentSpawnEnv } from '../agents/agentSpawnEnv';
 import { log } from './logger';
 
 const WORKTREE_SETUP_SCRIPT = path.join('scripts', 'worktree-setup.mjs');
@@ -27,7 +28,7 @@ export async function setUpWorktreeDependencies(worktreePath: string): Promise<v
         cwd: worktreePath,
         timeout: SETUP_TIMEOUT_MS,
         windowsHide: true,
-        env: { ...process.env, ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}) },
+        env: { ...agentSpawnEnv(), ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}) },
       }, (error, _stdout, stderr) => {
         if (error) reject(new Error(`${error.message}${stderr ? `: ${String(stderr).slice(0, 2_000)}` : ''}`));
         else resolve();

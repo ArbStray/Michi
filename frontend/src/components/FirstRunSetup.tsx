@@ -23,11 +23,10 @@ function StateChip({ kind, children }: { kind: ChipKind; children: React.ReactNo
   const { color, bg } = palette[kind];
   return (
     <span
+      className="t-small-heading setup-state-chip"
       style={{
         fontFamily: 'var(--font-mono)',
         fontSize: 'var(--fs-xs)',
-        letterSpacing: 'var(--ls-caps)',
-        textTransform: 'uppercase',
         padding: '2px 7px',
         color,
         background: bg,
@@ -137,7 +136,7 @@ export default function FirstRunSetup() {
         {/* Runtime — directly pickable, no disclosure. While a choice saves,
             the rows stay focusable and ignore picks (selectRuntime returns). */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <span id={`${runtimeName}-label`} style={FIELD_LABEL}>Runtime</span>
+          <span id={`${runtimeName}-label`} className="t-small-heading gate-field-label" style={FIELD_LABEL}>Runtime</span>
           <div
             role="radiogroup"
             aria-labelledby={`${runtimeName}-label`}
@@ -181,7 +180,7 @@ export default function FirstRunSetup() {
                     </span>
                   </span>
                   <StateChip kind={disabled ? 'na' : rowNeedsKey ? 'setup' : 'ready'}>
-                    {disabled ? 'unavailable' : rowNeedsKey ? 'needs API key' : 'ready'}
+                    {disabled ? 'Unavailable' : rowNeedsKey ? 'Needs API key' : 'Ready'}
                   </StateChip>
                 </label>
               );
@@ -224,7 +223,7 @@ export default function FirstRunSetup() {
         {/* Model — directly pickable dropdown (hidden while a key is still needed). */}
         <ChoiceRows pointer={choice.pointer}>{activeRuntime && hasModelPicker && !needsKey && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <label style={FIELD_LABEL}>Model</label>
+            <label className="t-small-heading gate-field-label" style={FIELD_LABEL}>Model</label>
             <select
               className="ui-select"
               value={status.model ?? ''}
@@ -284,10 +283,8 @@ export default function FirstRunSetup() {
   );
 }
 
+/** A field's label is a small heading (index.css .t-small-heading) in the mono face; the phone sets it in caps (mobile.css .gate-field-label). */
 const FIELD_LABEL: React.CSSProperties = {
   fontFamily: 'var(--font-mono)',
   fontSize: 'var(--fs-xs)',
-  letterSpacing: 'var(--ls-caps)',
-  textTransform: 'uppercase',
-  color: 'var(--term-muted)',
 };

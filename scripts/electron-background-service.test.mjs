@@ -36,7 +36,7 @@ test("launch spec runs the bundled backend as a loopback service", () => {
   const spec = service.buildServiceLaunchSpec({ ...baseSpecInput, defaultRuntime: "pi" });
   assert.equal(spec.label, "com.michi.backend");
   assert.equal(spec.program, baseSpecInput.nodeExecPath);
-  assert.deepEqual(spec.args, [baseSpecInput.entry]);
+  assert.deepEqual(spec.args, ["--max-semi-space-size=8", baseSpecInput.entry]);
   assert.equal(spec.workingDirectory, "/");
   assert.equal(spec.env.ELECTRON_RUN_AS_NODE, "1");
   assert.equal(spec.env.PORT, "51234");
@@ -77,7 +77,7 @@ test("rendered plist is valid and escapes values", { skip: process.platform !== 
     execFileSync("/usr/bin/plutil", ["-lint", file]);
     const parsed = JSON.parse(execFileSync("/usr/bin/plutil", ["-convert", "json", "-o", "-", file], { encoding: "utf8" }));
     assert.equal(parsed.Label, "com.michi.backend");
-    assert.deepEqual(parsed.ProgramArguments, [spec.program, "/tmp/a&b<c>/server.js"]);
+    assert.deepEqual(parsed.ProgramArguments, [spec.program, "--max-semi-space-size=8", "/tmp/a&b<c>/server.js"]);
     assert.equal(parsed.KeepAlive, true);
     assert.equal(parsed.RunAtLoad, true);
     assert.equal(parsed.EnvironmentVariables.PORT, "51234");

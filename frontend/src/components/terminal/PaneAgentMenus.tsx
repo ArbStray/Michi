@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import type { ModelPickerIdentity } from 'michi-shared';
 import { AnimatePresence } from 'motion/react';
 import type { AgentCapabilities, AgentModelInfo, AgentProviderInfo, AgentReasoning, AgentStatus, SessionMode } from '../../services/api';
 import type { ResolvedNodeBinding } from '../../state/nodeBindingResolution';
@@ -10,7 +11,12 @@ import { CheckIcon } from './icons';
 interface PaneAgentMenusProps {
   agentMenu: PaneMenuAnchor | null;
   modelMenu: PaneMenuAnchor | null;
+  connectionId?: string;
+  runningModel?: ModelPickerIdentity;
+  savedBinding?: ResolvedNodeBinding;
   disabled?: boolean;
+  /** Agent modes may remain unavailable while deferred model picks are allowed. */
+  agentDisabled?: boolean;
   availableModes: readonly SessionMode[];
   agentModesLoading?: boolean;
   agentModesError?: string | null;
@@ -62,7 +68,11 @@ export interface PrimaryAgentMenuOption {
 export function PaneAgentMenus({
   agentMenu,
   modelMenu,
+  connectionId,
+  runningModel,
+  savedBinding,
   disabled = false,
+  agentDisabled = disabled,
   availableModes,
   agentModesLoading = false,
   agentModesError = null,
@@ -147,7 +157,7 @@ export function PaneAgentMenus({
 
   return (
     <>
-      <AnimatePresence>{agentMenu && (
+      <AnimatePresence>{agentMenu && !agentDisabled && (
         <ContextMenu
           key={menuOpenKey(agentMenu)}
           x={agentMenu.x}
@@ -188,6 +198,9 @@ export function PaneAgentMenus({
         <ComposerModelPicker
           key={menuOpenKey(modelMenu)}
           anchor={modelMenu}
+          connectionId={connectionId}
+          runningModel={runningModel}
+          savedBinding={savedBinding}
           agentStatus={agentStatus}
           resolvedBinding={resolvedBinding}
           catalogCapabilities={catalogCapabilities}

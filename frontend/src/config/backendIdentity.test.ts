@@ -33,4 +33,17 @@ describe('mapBackendPayload', () => {
       .toEqual(['remote:host:n1', 'remote:host:pg-ctx-c1', 'notes']);
     expect(JSON.parse(mapBackendPayload(renderer, 'host', 'server').metadata).mentions).toEqual(mentions);
   });
+
+  it('scopes the outline rows of a structure read as it scopes whole ones', () => {
+    const rows = [{ id: 'n1', tree_id: 't1', parent_node_id: 'n0', bot_id: 'b1', title: 'n1' }];
+    const read = mapBackendPayload({ nodes: rows, nodeOutlines: rows }, 'host', 'renderer');
+    expect(read.nodeOutlines).toEqual(read.nodes);
+    expect(read.nodeOutlines[0]).toMatchObject({ id: 'remote:host:n1', parent_node_id: 'remote:host:n0', title: 'n1' });
+  });
+
+  it("hands this machine's payload over as it came, and still refuses another connection's id in a write", () => {
+    const row = { nodes: [{ id: 'n1', trim_snapshot: '{"parentId": "n0"}' }] };
+    expect(mapBackendPayload(row, LOCAL_BACKEND_CONNECTION_ID, 'renderer')).toBe(row);
+    expect(() => mapBackendPayload({ nodeId: 'remote:host:n1' }, LOCAL_BACKEND_CONNECTION_ID, 'server')).toThrow();
+  });
 });

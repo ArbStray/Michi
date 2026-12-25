@@ -1,0 +1,93 @@
+/* The phone's model picker (PhoneModelPicker.tsx): the picker of before
+   2026-12-21, a summary of runtime, provider and model over the effort
+   slider. The desktop's rail is ComposerModelPicker.css. */
+.phone-picker button:focus-visible,
+.phone-picker-range:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+
+.phone-picker {
+  /* Long lists overlap the native titlebar's drag region, which swallows pointer events. */
+  -webkit-app-region: no-drag;
+  display: flex;
+  flex-direction: column;
+  padding: var(--m-padding);
+  letter-spacing: 0;
+}
+.phone-picker-body { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
+/* Keep navigation outside the scrolling results; filtering must not move Back. */
+.phone-picker-content { min-height: 0; max-height: var(--m-maxHeight); overflow-y: auto; scrollbar-width: thin; overscroll-behavior: contain; }
+/* The summary page is a short, fixed list: its rows, the effort slider and the
+   Ultracode switch fit without scrolling where the viewport has room. */
+.phone-picker-content[data-page='overview'] { max-height: calc(var(--m-maxHeight) + 80px); }
+.phone-picker button,
+.phone-picker input { font: inherit; letter-spacing: 0; }
+.phone-picker-row {
+  display: flex;
+  align-items: center;
+  gap: var(--m-gap);
+  width: 100%;
+  min-height: var(--m-minHeight);
+  padding: var(--m-rowY) var(--m-rowX);
+  border: 0;
+  border-radius: var(--m-itemRadius);
+  color: var(--term-fg);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--m-hoverMs) ease;
+}
+.phone-picker-row > svg { flex-shrink: 0; width: var(--m-iconSize); height: var(--m-iconSize); color: var(--term-muted); }
+.phone-picker-copy { display: flex; flex: 1; flex-direction: column; gap: var(--m-textGap); min-width: 0; }
+.phone-picker-value { font-size: var(--m-fontSize); line-height: var(--m-lineHeight); overflow-wrap: anywhere; }
+.phone-picker-caption { font-size: var(--m-captionSize); line-height: var(--m-lineHeight); color: var(--term-muted); overflow-wrap: anywhere; }
+.phone-picker-summary .phone-picker-copy { align-items: flex-start; }
+.phone-picker-row:disabled { color: var(--term-faint); cursor: not-allowed; }
+.phone-picker-row:disabled > svg,
+.phone-picker-row:disabled .phone-picker-caption { color: inherit; }
+.phone-picker-body[aria-busy='true'] :is(.phone-picker-row, .phone-picker-range):disabled { cursor: progress; }
+.phone-picker-custom { flex-shrink: 0; border-top: 1px solid var(--term-line); margin-top: auto; padding-top: 4px; }
+.phone-picker-header { display: flex; flex-shrink: 0; align-items: center; padding-bottom: 6px; margin: 0 var(--m-separatorInset) 4px; border-bottom: 1px solid var(--term-line); }
+.phone-picker-icon { display: inline-flex; flex: 0 0 30px; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: var(--m-itemRadius); background: transparent; color: var(--term-fg); cursor: pointer; }
+.phone-picker-icon > svg { width: var(--m-iconSize); height: var(--m-iconSize); }
+/* Search uses the shared .michi-menu-search (quiet field + divider); when it sits
+   under the Back header, one divider between them is enough. */
+.phone-picker-header:has(+ .michi-menu-search) { border-bottom: 0; margin-bottom: 0; }
+.phone-picker-status { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; font-size: var(--fs-sm); line-height: 17px; color: var(--term-muted); overflow-wrap: anywhere; }
+.phone-picker-error { color: var(--term-danger-text); }
+.phone-picker-effort { margin: 4px var(--m-separatorInset) 0; padding: 6px 6px; border-top: 1px solid var(--term-line); }
+.phone-picker-effort-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: var(--m-fontSize); line-height: var(--m-lineHeight); }
+.phone-picker-effort-title { display: inline-flex; align-items: center; gap: var(--m-gap); }
+.phone-picker-effort-title > svg { flex-shrink: 0; width: var(--m-iconSize); height: var(--m-iconSize); color: var(--term-muted); }
+.phone-picker-effort-heading > :last-child { color: var(--term-muted); }
+.phone-picker-range { display: block; appearance: none; width: 100%; height: 28px; margin: 9px 0 0; padding: 0; background: transparent; cursor: pointer; touch-action: pan-y; }
+.phone-picker-range::-webkit-slider-runnable-track { height: 6px; border-radius: var(--ui-radius-pill); background: linear-gradient(to right, var(--term-fg) var(--effort-progress), var(--term-line) var(--effort-progress)); }
+.phone-picker-range::-moz-range-track { height: 6px; border-radius: var(--ui-radius-pill); background: var(--term-line); }
+.phone-picker-range::-moz-range-progress { height: 6px; border-radius: var(--ui-radius-pill); background: var(--term-fg); }
+.phone-picker-range::-webkit-slider-thumb { appearance: none; width: 18px; height: 18px; margin-top: -6px; border: 1px solid var(--term-line-s); border-radius: var(--ui-radius-pill); background: var(--term-surface); box-shadow: 0 1px 3px color-mix(in srgb, var(--term-fg) 18%, transparent); }
+.phone-picker-range::-moz-range-thumb { width: 16px; height: 16px; border: 1px solid var(--term-line-s); border-radius: var(--ui-radius-pill); background: var(--term-surface); box-shadow: 0 1px 3px color-mix(in srgb, var(--term-fg) 18%, transparent); }
+.phone-picker-range:disabled { opacity: .5; cursor: not-allowed; }
+.phone-picker-effort-stops { display: flex; align-items: center; justify-content: space-between; margin: -1px 8px 0; height: 4px; }
+.phone-picker-effort-stops span { width: 3px; height: 3px; border-radius: var(--ui-radius-pill); background: var(--term-line-s); }
+.phone-picker-effort-stops span[data-selected='true'] { background: var(--term-fg); }
+.phone-picker-effort-extents { display: flex; justify-content: space-between; gap: var(--m-gap); margin-top: 4px; font-size: var(--m-captionSize); line-height: var(--m-lineHeight); color: var(--term-muted); }
+/* Ultracode: a switch row under the effort slider, which the CLI groups it with. */
+.phone-picker-switch { margin-top: 4px; }
+.phone-picker-effort + .phone-picker-switch { margin-top: 2px; }
+/* On but not available to this runtime: a muted track, its knob in the surface colour. */
+.phone-picker-switch[data-unavailable='true'][aria-checked='true'] > .ui-switch { background: var(--term-muted); }
+.phone-picker-switch[data-unavailable='true'][aria-checked='true'] > .ui-switch .ui-switch__knob { background: var(--term-surface); }
+.phone-picker-switch:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+
+@media (hover: hover) and (pointer: fine) {
+  .phone-picker-row:not(:disabled):hover,
+  .phone-picker-icon:hover { background: var(--term-hover-bg, var(--term-alt)); }
+}
+.phone-picker-row:not(:disabled):active,
+.phone-picker-icon:active { background: var(--term-hover-bg, var(--term-alt)); }
+@media (prefers-reduced-motion: reduce) {
+  .phone-picker-row { transition: none; }
+}
+@media (pointer: coarse) {
+  .phone-picker-row { min-height: 44px; }
+  .phone-picker-icon { width: 40px; height: 40px; flex-basis: 40px; }
+  .phone-picker-range { height: 36px; }
+}

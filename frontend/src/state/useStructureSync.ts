@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
-import type { WorkspaceStructureChangedEvent } from 'michi-shared';
+import { MAX_OUTLINE_WHOLE_NODES, type WorkspaceStructureChangedEvent } from 'michi-shared';
 import { fetchAllWorkspacesMeta, fetchWorkspaceStructure, takeHydrationStructureCursor } from '../services/api';
 import { ORIGIN_WINDOW_ID } from '../config/windowIdentity';
 import { projectConnectionId } from '../config/backendConnections';
@@ -89,6 +89,10 @@ export async function refreshWorkspaceStructure(
   // Everything (a gap), or more named workspaces than requests worth sending
   // one by one: the single batched read of the connection, which is complete.
   const batched = !plan || plan.workspaceIds.size > TARGETED_READ_LIMIT;
+  // Of a workspace this window holds, only the threads the changes name are read
+  // whole and the others as outlines (shared/nodeOutline), until one arrives
+  // that the changes did not name.
+  let wholeNodeIds = plan && plan.nodeIds.size <= MAX_OUTLINE_WHOLE_NODES ? [...plan.nodeIds] : undefined;
   for (let attempt = 0; attempt < MAX_OVERLAPPING_READS; attempt++) {
     const ofConnection = (project: Project) => projectConnectionId(project) === connectionId;
     const targets = plan && !batched ? [...plan.workspaceIds] : [...new Set([
@@ -100,9 +104,10 @@ export async function refreshWorkspaceStructure(
     const readStartedAt = Date.now();
     let snapshots: StructureReadSnapshot[];
     if (!batched) {
+      const held = new Set(deps.projectsRef.current.map((project) => project.id));
       snapshots = await Promise.all(targets.map(async (workspaceId) => ({
         workspaceId,
-        raw: await fetchWorkspaceStructure(workspaceId),
+        raw: await fetchWorkspaceStructure(workspaceId, undefined, held.has(workspaceId) ? wholeNodeIds : undefined),
       })));
     } else {
       const raws = await fetchAllWorkspacesMeta(connectionId);
@@ -118,7 +123,7 @@ export async function refreshWorkspaceStructure(
     }
     // A write that started meanwhile may or may not be in the read.
     if (deps.persistence.workspacesBusy([...targets, ...snapshots.map((snapshot) => snapshot.workspaceId)])) continue;
-    applyStructureMerge(deps, reconcileWorkspaceStructure({
+    const merged = reconcileWorkspaceStructure({
       currentProjects: deps.projectsRef.current,
       currentNodes: deps.nodesRef.current,
       snapshots,
@@ -128,7 +133,12 @@ export async function refreshWorkspaceStructure(
       complete: batched,
       readStartedAt,
       guards: deps.persistence.structureGuards,
-    }));
+    });
+    if (merged?.needsWholeRead) {
+      wholeNodeIds = undefined;
+      continue;
+    }
+    applyStructureMerge(deps, merged);
     // Everything the connection holds is in: a first screen (structureCompleteness) is whole now.
     if (batched) markStructureComplete(connectionId);
     return;

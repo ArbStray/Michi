@@ -26,7 +26,7 @@ import {
 } from '../src/services/scheduledJobs/scheduler';
 import { startSpacesFirstRun } from '../src/services/metaAgent/firstRun';
 import { homeEditDue, HOME_EDIT_INTERVAL_MS, workspaceActivity } from '../src/services/metaAgent/homeEdit';
-import { lastHomeEdit } from '../src/services/metaAgent/firstRunStore';
+import { lastHomeEdits } from '../src/services/metaAgent/firstRunStore';
 import { openTaskDatabase } from '../src/services/pages/taskDatabase';
 import { applyWatchDatabaseSet } from '../src/services/pages/databaseWrites';
 import { getDatabase } from '../src/services/pages/repository';
@@ -282,7 +282,7 @@ test('the editor pass moves detail onto a topic page, previews its plan and leav
     assert.deepEqual(moved[0]!.sources, SOURCE, 'a moved block keeps its sources');
     const deletions = getDb().prepare("SELECT COUNT(*) AS n FROM page_changes WHERE page_id=? AND op='delete'").get(home) as { n: number };
     assert.equal(deletions.n, 3);
-    const ended = lastHomeEdit('ws-a', OWNER)!;
+    const ended = lastHomeEdits('ws-a', OWNER).get(home)!;
     assert.equal(ended.state, 'written');
     assert.equal(ended.fingerprint, String(page.revision));
     assert.equal(sched.listRuns(getMaintenanceConfig('ws-a', OWNER)!.jobId)[0]!.summary, 'Tidied the workspace home');
@@ -359,7 +359,7 @@ function topicPage(title: string, madeBy: 'maintenance' | 'chat', blocks: PageBl
   return page.id;
 }
 
-test('a topic page upkeep made is held to the home\'s budget and gets its own editor pass; a page a chat made keeps the wider budget', async () => {
+test('a topic page upkeep made is held to the home\'s budget and gets its own editor pass; a page a chat made keeps the wider budget', async (t) => {
   const model = new FakeModel();
   const sched = scheduler(model);
   let passes = 0;
@@ -418,7 +418,12 @@ test('a topic page upkeep made is held to the home\'s budget and gets its own ed
     assert.throws(() => assertWithinPageBudget(topic, [agentBlock('x', 'short')], getPage(topic, OWNER).blocks), /over its budget of 3000/);
 
     now += 61_000;
+    const prepared = t.mock.method(getDb(), 'prepare');
     const due = homeEditDue('ws-a', OWNER, now);
+    const reads = (start: string) => prepared.mock.calls.filter((call) => String(call.arguments[0]).startsWith(start)).length;
+    assert.equal(reads('SELECT p.id,p.title,p.revision FROM pages p JOIN pages h'), 1, 'the topic pages are listed once, not again for each of them');
+    assert.equal(reads('SELECT target_page_id,state,fingerprint,updated_at FROM meta_agent_home_runs'), 1, 'so are the passes that ended');
+    prepared.mock.restore();
     assert.equal(due?.pageId, topic, 'the home is short, so the topic page furthest over budget is due; the chat page never is');
     assert.equal(due?.topic, true);
     await sched.tick();
@@ -430,8 +435,8 @@ test('a topic page upkeep made is held to the home\'s budget and gets its own ed
     assert.deepEqual(page.blocks[0]!.sources?.[0], SOURCE[0], 'an update keeps the conversations the block cites');
     assert.deepEqual(getPage(release, OWNER).blocks.map((block) => block.id), ['b-release', 'b-other']);
     assert.equal(sched.listRuns(getMaintenanceConfig('ws-a', OWNER)!.jobId)[0]!.summary, 'Tidied the topic page “Reader design”');
-    assert.equal(lastHomeEdit('ws-a', OWNER, topic)!.fingerprint, String(page.revision));
-    assert.equal(lastHomeEdit('ws-a', OWNER, home), null, 'a topic page pass does not count as the home\'s');
+    assert.equal(lastHomeEdits('ws-a', OWNER).get(topic)!.fingerprint, String(page.revision));
+    assert.equal(lastHomeEdits('ws-a', OWNER).get(home), undefined, 'a topic page pass does not count as the home\'s');
     assert.equal(homeEditDue('ws-a', OWNER, now, true), null, 'nothing changed since the pass, and the chat page is never due');
   } finally {
     await sched.stop();

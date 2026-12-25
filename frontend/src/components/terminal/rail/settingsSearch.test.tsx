@@ -55,6 +55,10 @@ describe('Settings pages', () => {
 });
 
 describe('Settings search', () => {
+  it('finds the cross-machine approval setting in Machines', () => {
+    expect(search('跨机器')).toMatchObject([{ page: 'machines', label: 'Ask before other machines start tasks' }]);
+    expect(search('Ask before other machines start tasks')).toHaveLength(1);
+  });
   it('finds nothing for an empty query', () => {
     expect(search('  ')).toEqual([]);
   });

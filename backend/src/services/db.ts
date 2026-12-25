@@ -7,7 +7,7 @@ import { compactDatabase } from './dbCompaction';
 import { withDatabaseStartupTask } from './databaseStartupTask';
 import { getMichiDataDir } from './dataDir';
 import { log } from './logger';
-import { instrumentDatabase, timedSync } from './performanceDiagnostics';
+import { instrumentDatabase } from './performanceDiagnostics';
 
 declare const __MICHIBUNDLE__: boolean | undefined;
 
@@ -66,6 +66,10 @@ export function initDb(): DatabaseSync {
     // 15s is generous for a desktop app; the real mitigation is the retry loop in
     // runInTransaction() below.
     db.exec('PRAGMA busy_timeout = 15000');
+    // 16 MB of pages, not SQLite's 2 MB: what a turn's memory recall and recent
+    // conversations read fits, instead of being read from the file again by each
+    // of their queries.
+    db.exec('PRAGMA cache_size = -16384');
     const migrationsDir = resolveMigrationsDir('migrations');
     // Throws UnsupportedSchemaError, before anything is written, for a database below V11.
     migrateDatabase(db, migrationsDir, schemaStart(db));
@@ -231,11 +235,16 @@ export function runInTransaction<T>(fn: () => T): T {
   if (db.isTransaction) return runInSavepoint(db, fn);
   const maxRetries = 3;
   for (let attempt = 0; ; attempt++) {
-    db.exec('BEGIN');
     const outerHooks = commitHooks;
     const hooks: CommitHooks = new Map();
     commitHooks = hooks;
     try {
+      // The first attempt reads before it locks, so a read-only body waits for
+      // no writer. A body that writes after another connection (the db worker)
+      // committed since its first read fails at once: its snapshot is old, and
+      // waiting does not renew it. A retry takes the write lock first, waiting
+      // on busy_timeout only while another connection holds it.
+      db.exec(attempt === 0 ? 'BEGIN' : 'BEGIN IMMEDIATE');
       const result = fn();
       db.exec('COMMIT');
       commitHooks = outerHooks;
@@ -243,13 +252,8 @@ export function runInTransaction<T>(fn: () => T): T {
       return result;
     } catch (err) {
       commitHooks = outerHooks;
-      db.exec('ROLLBACK');
-      if (isSqliteBusy(err) && attempt < maxRetries) {
-        // Exponential backoff: 100ms, 200ms, 400ms.
-        // Uses Atomics.wait on a dummy SharedArrayBuffer for sync sleep.
-        timedSync('main-db.busy-backoff', () => sleepSyncMs(100 * Math.pow(2, attempt)));
-        continue;
-      }
+      if (db.isTransaction) db.exec('ROLLBACK');
+      if (isSqliteBusy(err) && attempt < maxRetries) continue;
       throw err;
     }
   }
@@ -285,12 +289,6 @@ function isSqliteBusy(err: unknown): boolean {
   if (!(err instanceof Error)) return false;
   const msg = err.message.toLowerCase();
   return msg.includes('database is locked') || msg.includes('sqlite_busy');
-}
-
-/** Synchronous millisecond sleep (does not yield the event loop). */
-function sleepSyncMs(ms: number): void {
-  const buf = new SharedArrayBuffer(4);
-  Atomics.wait(new Int32Array(buf), 0, 0, ms);
 }
 
 /**

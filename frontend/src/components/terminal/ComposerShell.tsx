@@ -640,18 +640,8 @@ export const ComposerShell = forwardRef<ComposerShellHandle, ComposerShellProps>
           {caretAdornments}
           {showHint && <span className="terminal-composer__hint" aria-hidden="true">{collapsedHint}</span>}
           {!hintAsPlaceholder && (
-          <span
-            className="terminal-composer__prompt"
-            aria-hidden="true"
-            style={{
-              color: 'var(--term-accent)',
-              fontFamily: 'var(--ui-font)',
-              fontSize: 'var(--composer-body-size, var(--message-body-size, 12.5px))',
-              lineHeight: 'var(--message-body-leading, 19px)',
-              flexShrink: 0,
-              userSelect: 'none',
-            }}
-          >
+          // Its type and ink are index.css's (.terminal-composer__prompt): the desktop's differ from the phone's.
+          <span className="terminal-composer__prompt" aria-hidden="true">
             ›_
           </span>
           )}
@@ -661,7 +651,7 @@ export const ComposerShell = forwardRef<ComposerShellHandle, ComposerShellProps>
           ref={toolbarRef}
           className="terminal-composer__toolbar"
           style={{
-            // + starts where the input's first mark does (12px less its glyph's
+            // + starts where the input's first mark does (that inset less its glyph's
             // 8.75px edge), and send sits as far from the right as from the bottom.
             padding: 'var(--composer-toolbar-padding, 4px 8px 8px 3.25px)',
             // At rest its kept controls join the input row.

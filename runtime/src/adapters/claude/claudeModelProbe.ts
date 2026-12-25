@@ -48,7 +48,9 @@ function boundedString(value: unknown, max: number): string | undefined {
  * The id is the CLI's `resolvedModel` (a concrete id such as `claude-fable-5`)
  * rather than its picker `value` (which can be a short alias like `fable`):
  * some CLI distributions do not resolve short aliases passed through `--model`.
- * The CLI's `default` entry becomes an ordinary entry flagged `isDefault`.
+ * The CLI's `default` entry only flags the model it resolves to: that model
+ * keeps its own label wherever the CLI lists it, and a default with no other
+ * entry stays listed as `Default`.
  */
 export function parseClaudeInitializeModels(response: unknown): ModelInfo[] {
   if (!response || typeof response !== 'object') return [];
@@ -56,8 +58,9 @@ export function parseClaudeInitializeModels(response: unknown): ModelInfo[] {
   if (!Array.isArray(rawModels)) return [];
 
   const byId = new Map<string, ModelInfo>();
+  // The id the `default` row added while no named entry for it was seen yet.
+  let defaultRowId: string | undefined;
   for (const item of rawModels) {
-    if (byId.size >= MAX_MODELS) break;
     if (!item || typeof item !== 'object') continue;
     const raw = item as Record<string, unknown>;
     const value = boundedString(raw.value, 200);
@@ -68,24 +71,33 @@ export function parseClaudeInitializeModels(response: unknown): ModelInfo[] {
     const existing = byId.get(id);
     if (existing) {
       if (isDefault) byId.set(id, { ...existing, isDefault: true });
+      // Replacing in place keeps the default where the CLI listed it.
+      if (!isDefault && id === defaultRowId) {
+        defaultRowId = undefined;
+        byId.set(id, { ...parseModelEntry(id, raw), isDefault: true });
+      }
       continue;
     }
-
-    const levels = raw.supportsEffort === true
-      ? sanitizeReasoningLevels(raw.supportedEffortLevels) ?? []
-      : [];
-    const defaultReasoning = levels.includes('high') ? 'high' : levels[0];
-    byId.set(id, {
-      id,
-      label: boundedString(raw.displayName, MAX_LABEL_CHARS) ?? id,
-      description: boundedString(raw.description, MAX_DESCRIPTION_CHARS),
-      ...(isDefault ? { isDefault: true } : {}),
-      supportsReasoning: levels.length > 0,
-      supportedReasoningLevels: levels,
-      ...(isReasoningLevel(defaultReasoning) ? { defaultReasoning } : {}),
-    });
+    if (byId.size >= MAX_MODELS) break;
+    if (isDefault) defaultRowId = id;
+    byId.set(id, { ...parseModelEntry(id, raw), ...(isDefault ? { isDefault: true } : {}) });
   }
   return [...byId.values()];
+}
+
+function parseModelEntry(id: string, raw: Record<string, unknown>): ModelInfo {
+  const levels = raw.supportsEffort === true
+    ? sanitizeReasoningLevels(raw.supportedEffortLevels) ?? []
+    : [];
+  const defaultReasoning = levels.includes('high') ? 'high' : levels[0];
+  return {
+    id,
+    label: boundedString(raw.displayName, MAX_LABEL_CHARS) ?? id,
+    description: boundedString(raw.description, MAX_DESCRIPTION_CHARS),
+    supportsReasoning: levels.length > 0,
+    supportedReasoningLevels: levels,
+    ...(isReasoningLevel(defaultReasoning) ? { defaultReasoning } : {}),
+  };
 }
 
 /**

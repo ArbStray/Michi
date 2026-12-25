@@ -59,6 +59,7 @@ export function requireUiRequest(options: { when?: () => boolean } = {}): Reques
  * remote's memory out as a profile bundle, or write its delegation policy.
  */
 const UI_ONLY_REMOTE_ROUTES: ReadonlyArray<{ path: RegExp; reads?: true }> = [
+  { path: /^cross-machine-settings(?:\/|$)/ },
   { path: /^profile-bundle(?:\/|$)/, reads: true },
   // Writes of policies, drafts and run AWS profiles (delegation-policies/run-aws-profiles).
   { path: /^delegation-polic(?:y-drafts|ies)(?:\/|$)/ },

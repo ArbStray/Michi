@@ -10,7 +10,6 @@ import {
   initialWorkflowDomainState,
   selectLiveBackgroundSubagents,
   useBackgroundSubagentLiveness,
-  useActiveWorkflowCounts,
   useOpenWorkflowNodeIds,
   useOptionalWorkflowDomain,
   useRefetchPartialWorkflowRun,
@@ -80,6 +79,14 @@ describe('WorkflowRunCard', () => {
     expect(queryByRole('button', { name: /^(Stop|Pause) workflow/ })).toBeNull();
     fireEvent.click(getByRole('button', { name: 'Open workflow readonly-observability-probe' }));
     expect(onOpen).toHaveBeenCalledTimes(1);
+  });
+
+  it('draws one strip cell per stage, the stages its count says', () => {
+    const { getByTestId } = render(<WorkflowRunCard run={run()} />);
+    const cells = [...getByTestId('workflow-run-card').querySelectorAll('.workflow-run-card__segment')] as HTMLElement[];
+    // read-both runs (two agents in it), combine is still to come: two stages, as "read-both · 1/2" counts them.
+    expect(cells.map((cell) => cell.title)).toEqual(['read-both', 'combine']);
+    expect(cells[0].style.background).not.toBe(cells[1].style.background);
   });
 
   it('opens the run from anywhere on the card except its controls and approvals', () => {
@@ -356,7 +363,7 @@ describe('WorkflowRunDetail', () => {
     const onAction = vi.fn();
     const { getByTestId, getByRole, queryByRole, rerender } = render(<WorkflowRunDetail run={run()} now={5_000} controls onAction={onAction} />);
     const detail = getByTestId('workflow-run-detail');
-    expect(detail.textContent).toContain('running · 4s');
+    expect(detail.textContent).toContain('Running · 4s');
     expect(detail.textContent).toContain('Kiro CLI');
     fireEvent.click(getByRole('button', { name: 'Pause workflow readonly-observability-probe' }));
     expect(onAction).toHaveBeenCalledWith('pause');
@@ -756,19 +763,17 @@ describe('workflow domain: multi-model runs', () => {
   it('does not count a proposed plan as running work until it starts', () => {
     const { api, handlers } = feed();
     let domain: ReturnType<typeof useOptionalWorkflowDomain> = null;
-    const nodeIds = ['node-1'];
     function Probe() {
       domain = useOptionalWorkflowDomain();
-      const counts = useActiveWorkflowCounts(nodeIds);
       const open = useOpenWorkflowNodeIds();
-      return <span data-testid="state">{`${counts.join(',')}|${[...open].join(',') || 'none'}`}</span>;
+      return <span data-testid="state">{[...open].join(',') || 'none'}</span>;
     }
     const { getByTestId } = render(<WorkflowDomainProvider api={api}><Probe /></WorkflowDomainProvider>);
     act(() => { domain!.subscribeWorkspace('ws'); });
     act(() => handlers[0].onRun(michiRun('proposed', { revision: 1 })));
-    expect(getByTestId('state').textContent).toBe('0|none');
+    expect(getByTestId('state').textContent).toBe('none');
     act(() => handlers[0].onRun(michiRun('running', { revision: 2 })));
-    expect(getByTestId('state').textContent).toBe('1|node-1');
+    expect(getByTestId('state').textContent).toBe('node-1');
   });
 
   it('leaves michi runs to their receipt instead of placing them under the message', () => {

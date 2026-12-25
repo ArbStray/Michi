@@ -616,6 +616,31 @@ test('explicit set-model persists the setting used by the next native restore', 
   assert.equal(created.length, 1);
 });
 
+test('deferred model picks during streaming are returned, survive attachment, and can be cleared', async () => {
+  runtime.listModels = async () => ['original-model', 'new-model'].map(id => ({ id, label: id }));
+  await ensure();
+  const response = post('/chats/cancel-node/message', { text: 'keep streaming', turnId: 'deferred-model' });
+  await promptStarted;
+  try {
+    const picked = await post('/chats/cancel-node/set-model', { modelId: 'new-model', defer: true });
+    assert.equal(picked.status, 200);
+    assert.deepEqual(await picked.json(), { ok: true, currentModelId: 'original-model', reasoning: null,
+      pendingModelChange: { runtimeId: 'kiro', modelId: 'new-model', reasoning: null, source: 'user' } });
+    assert.equal(currentModel, 'original-model');
+    const attached = await post('/nodes/cancel-node/ensure-session', { workspaceId: 'ws', cwd: directory });
+    assert.equal(attached.status, 200);
+    assert.equal((await attached.json() as any).pendingModelChange.modelId, 'new-model');
+    const cleared = await post('/chats/cancel-node/set-model', { modelId: 'original-model', defer: true });
+    assert.equal(cleared.status, 200);
+    assert.equal((await cleared.json() as any).pendingModelChange, null);
+    assert.equal(getNode('cancel-node')?.pending_model_change, null);
+    assert.equal(chatHub.activeOwnerTurnId('cancel-node'), 'deferred-model');
+  } finally {
+    completePrompt();
+    await (await response).text();
+  }
+});
+
 test('an explicit load and foreground ensure cannot load the same native session twice', async () => {
   await ensure();
   clearAllSessions();

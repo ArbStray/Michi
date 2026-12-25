@@ -162,39 +162,77 @@ function TrashContents({ onNav, pages }: TrashProps & { pages: ReturnType<typeof
   });
   const clearSelection = () => { setSelected(new Set()); setPhoneSelecting(false); };
 
-  /** Put one item back; a thread in a deleted workspace brings the workspace back too. */
-  const restoreOne = (entry: TrashEntry): string | null => {
-    if (entry.kind === 'page') {
-      const identity = identityOf(entry);
-      void restorePage(entry.page.root.id, identity).then(() => {
-        notifyPageChanged(identity);
-        setPageTrash(current => new Map(current).set(entry.project.id, (current.get(entry.project.id) ?? []).filter(item => item.deletionGroupId !== entry.page.deletionGroupId)));
-      }).catch(reason => setError(`Could not restore this page: ${reason instanceof Error ? reason.message : 'Request failed'}`));
-      return null;
-    }
+  /** Put a thread or workspace back, at once; a thread in a deleted workspace brings the workspace back too. */
+  const restoreOne = (entry: Exclude<TrashEntry, { kind: 'page' }>): string | null => {
     if (entry.project.deletedAt) restoreProject(entry.project.id);
     return entry.kind === 'thread' ? restoreDeletion(entry.group.id) : null;
   };
-  const restore = (entries: readonly TrashEntry[]) => {
+  const restorePageOne = async (entry: Extract<TrashEntry, { kind: 'page' }>) => {
+    const identity = identityOf(entry);
+    await restorePage(entry.page.root.id, identity);
+    notifyPageChanged(identity);
+    setPageTrash(current => new Map(current).set(entry.project.id, (current.get(entry.project.id) ?? []).filter(item => item.deletionGroupId !== entry.page.deletionGroupId)));
+  };
+  /**
+   * Put items back. A page waits for its backend, one request after another,
+   * under the pane's busy state; threads and workspaces come back at once.
+   * Says what came back; a page that did not stays listed and selected, under the error.
+   */
+  const restore = async (entries: readonly TrashEntry[]) => {
     if (operation.current || !entries.length) return;
-    const keys = entries.map(entryKey);
-    const refocus = detail ? null : focusNearby(keys);
+    const trigger = document.activeElement as HTMLElement | null;
+    const refocus = detail ? null : focusNearby(entries.map(entryKey));
     setMenu(null);
     setError(null);
-    const roots = entries.map(restoreOne);
+    const restored: Array<{ entry: TrashEntry; root: string | null }> = [];
+    const failures: unknown[] = [];
+    const waits = entries.some(entry => entry.kind === 'page');
+    if (waits) {
+      operation.current = true;
+      setBusy(true);
+    }
+    try {
+      for (const entry of entries) {
+        if (entry.kind !== 'page') restored.push({ entry, root: restoreOne(entry) });
+        else {
+          try {
+            await restorePageOne(entry);
+            restored.push({ entry, root: null });
+          } catch (reason) {
+            failures.push(reason);
+          }
+        }
+      }
+    } finally {
+      if (waits) {
+        operation.current = false;
+        // Commit before any queued focus runs, as purge does: a disabled button can't take focus.
+        if (mounted.current) flushSync(() => setBusy(false));
+      }
+    }
+    if (!mounted.current) return;
+    const keys = restored.map(({ entry }) => entryKey(entry));
     setSelected(current => new Set([...current].filter(key => !keys.includes(key))));
-    if (detail) setDetailKey(null);
-    const [only] = entries;
-    if (entries.length > 1) toast.success(`${plural(entries.length, 'item')} restored`);
-    else if (only.kind === 'page') toast.success('Page restored');
-    else toast.success(only.kind === 'thread' ? 'Thread restored' : 'Workspace restored', {
+    if (detail && keys.includes(entryKey(detail))) setDetailKey(null);
+    if (failures.length) {
+      const [reason] = failures;
+      setError(`Could not restore ${entries.length === 1 ? 'this page' : plural(failures.length, 'page')}: ${reason instanceof Error ? reason.message : 'Request failed'}`);
+    }
+    const [only] = restored;
+    if (restored.length > 1) toast.success(`${plural(restored.length, 'item')} restored`);
+    else if (only?.entry.kind === 'page') toast.success('Page restored');
+    else if (only) toast.success(only.entry.kind === 'thread' ? 'Thread restored' : 'Workspace restored', {
       ...(onNav ? { action: { label: 'Open', onClick: () => {
         // The restored thread is in no slot yet: reveal it in its own thread.
-        if (!roots[0] || !revealNode(roots[0], { workspaceId: only.project.id })) selectProject(only.project.id);
+        if (!only.root || !revealNode(only.root, { workspaceId: only.entry.project.id })) selectProject(only.entry.project.id);
         onNav('dashboard');
       } } } : {}),
     });
-    if (refocus) refocus();
+    // What failed is still there: focus goes back to what asked.
+    if (failures.length) focusFrame.current = requestAnimationFrame(() => {
+      if (mounted.current) (trigger?.isConnected ? trigger : search.current)?.focus({ preventScroll: true });
+    });
+    else if (refocus) refocus();
     else focusFrame.current = requestAnimationFrame(() => search.current?.focus({ preventScroll: true }));
   };
   const purgeOne = async (entry: TrashEntry) => {
@@ -295,14 +333,14 @@ function TrashContents({ onNav, pages }: TrashProps & { pages: ReturnType<typeof
         dateTime: deletedAt ? new Date(deletedAt).toISOString() : undefined, title: deletedAt ? `Deleted ${fullDate(deletedAt)}` : undefined }}
       selected={selected.has(key)} selecting={selecting} busy={busy} menuOpen={menu?.key === key}
       primary={{ label: 'Restore', icon: UndoIcon }}
-      onOpen={() => openDetail(entry)} onToggle={() => toggle(key)} onPrimary={() => restore([entry])}
+      onOpen={() => openDetail(entry)} onToggle={() => toggle(key)} onPrimary={() => { void restore([entry]); }}
       onMenu={anchor => setMenu(current => current?.key === key ? null : { key, anchor })} />;
   };
 
   if (detail) return <div className="settings-history" ref={root} aria-busy={busy}>
     {error && <ErrorBar text={error} onDismiss={() => setError(null)} />}
     <TrashItem key={detailKey} entry={detail} nodes={nodes} ttl={ttl} now={now} busy={busy} onBack={closeDetail}
-      onRestore={() => restore([detail])} onDelete={() => { void purge([detail]); }} onOpen={openDetail} />
+      onRestore={() => { void restore([detail]); }} onDelete={() => { void purge([detail]); }} onOpen={openDetail} />
   </div>;
 
   let list: React.ReactNode;
@@ -330,7 +368,7 @@ function TrashContents({ onNav, pages }: TrashProps & { pages: ReturnType<typeof
     {hydrated && total > 0 && <HistoryToolbar selecting={selecting} onClearSelection={clearSelection}>
       {selecting ? <SelectionBar count={shownSelected.length} total={visible.length} onCancel={clearSelection} cancelRef={cancelRef}
         onToggleAll={() => setSelected(shownSelected.length === visible.length ? new Set() : new Set(visible.map(entryKey)))}>
-        <Button disabled={busy || !shownSelected.length} onClick={() => restore(shownSelected)}><UndoIcon aria-hidden="true" />Restore</Button>
+        <Button disabled={busy || !shownSelected.length} onClick={() => { void restore(shownSelected); }}><UndoIcon aria-hidden="true" />Restore</Button>
         <Button danger disabled={busy || !shownSelected.length} onClick={() => { void purge(shownSelected); }}><TrashIcon aria-hidden="true" />{phone ? 'Delete…' : 'Delete permanently…'}</Button>
       </SelectionBar> : <>
         <HistorySearch inputRef={search} value={query} onChange={value => { setQuery(value); setMenu(null); }} label="Search Trash" placeholder="Search Trash" />
@@ -353,7 +391,7 @@ function TrashContents({ onNav, pages }: TrashProps & { pages: ReturnType<typeof
         control={<Button danger disabled={!hydrated || busy} onClick={() => { void purge(); }}>{busy ? 'Working…' : 'Empty Trash…'}</Button>} />
     </SettingsSection>}
     <AnimatePresence>{menu && menuEntry && !busy && <TrashMenu key={menuOpenKey(menu)} anchor={menu.anchor} onClose={() => setMenu(null)}
-      onPreview={() => openDetail(menuEntry)} onRestore={() => restore([menuEntry])} onDelete={() => { void purge([menuEntry]); }} />}</AnimatePresence>
+      onPreview={() => openDetail(menuEntry)} onRestore={() => { void restore([menuEntry]); }} onDelete={() => { void purge([menuEntry]); }} />}</AnimatePresence>
   </div>;
 }
 

@@ -1,5 +1,5 @@
 /**
- * The guard and card pieces of update_user_instructions and edit_skill: a
+ * The guard and card pieces of the chat edit tools (chatEditTools.ts): a
  * change the user approves on a single-use card, made only by an ordinary,
  * non-temporary chat in a turn the user sent, and only in that same turn
  * once the card is answered.

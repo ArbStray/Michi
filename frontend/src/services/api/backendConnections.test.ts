@@ -3,6 +3,21 @@ import { browseLocalFileDirectory, connectRemoteDesktop, RemoteConnectionFailure
 
 afterEach(() => vi.unstubAllGlobals());
 
+it('reads cross-machine approval and saves it with the app UI token', async () => {
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(new Response(JSON.stringify({ requireApproval: false })))
+    .mockResolvedValueOnce(new Response(JSON.stringify({ requireApproval: true })));
+  vi.stubGlobal('fetch', fetcher);
+  vi.stubGlobal('electron', { uiToken: async () => 'app-test-token' });
+  expect(await getCrossMachineSettings()).toEqual({ requireApproval: false });
+  expect(await updateCrossMachineSettings({ requireApproval: true })).toEqual({ requireApproval: true });
+  const [url, request] = fetcher.mock.calls[1];
+  expect(url).toContain('/cross-machine-settings');
+  expect(request.method).toBe('PATCH');
+  expect(new Headers(request.headers).get('x-michi-ui-token')).toBe('app-test-token');
+  expect(JSON.parse(request.body)).toEqual({ requireApproval: true });
+});
+
 function stream(parts: string[]) {
   const encoder = new TextEncoder();
   return new Response(new ReadableStream({ start(controller) {

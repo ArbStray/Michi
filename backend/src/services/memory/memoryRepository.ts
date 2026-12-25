@@ -12,7 +12,7 @@ import {
   type MemorySourceRisk,
   type MemoryStatus,
 } from 'michi-shared';
-import { getDb, runInTransaction } from '../db';
+import { getDb, prepareCached, runInTransaction } from '../db';
 import { workspaceOwnerMatches } from '../agentOwner';
 import { memoryBodyHash, normalizeMemoryBody, purgeOwnerExtraction, purgeWorkspaceExtraction } from './extractionRepository';
 import { IDLE_SINCE_SQL, NOT_EXPIRED_SQL } from './validity';
@@ -732,7 +732,7 @@ export function readScopeVersion(ownerUserId: string, workspaceId: string | null
 }
 
 export function readMemoryMode(ownerUserId: string): MemoryMode | null {
-  const row = getDb().prepare('SELECT mode FROM memory_settings WHERE owner_user_id = ?')
+  const row = prepareCached('SELECT mode FROM memory_settings WHERE owner_user_id = ?')
     .get(ownerUserId) as { mode: MemoryMode } | undefined;
   return row?.mode ?? null;
 }

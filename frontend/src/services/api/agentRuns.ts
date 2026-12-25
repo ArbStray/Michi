@@ -40,10 +40,13 @@ function actionBase(target: AgentRunRouteTarget): string {
   return backendApiBase(target.identity.backendConnectionId);
 }
 
+/** One page of a Run list. `listedAt`, by the backend's clock, is what a later list takes as `changedSince`; an older backend sends none. */
+export type AgentRunListPage = Array<LocatedAgentResource<AgentRunDtoV1>> & { listedAt?: number };
+
 export async function listAgentRuns(
   query: AgentRunListQueryV1,
   signal?: AbortSignal,
-): Promise<Array<LocatedAgentResource<AgentRunDtoV1>>> {
+): Promise<AgentRunListPage> {
   const base = workspaceBackendApiBase(query.workspaceId);
   const connectionId = backendConnectionIdFromApiBase(base);
   const params = new URLSearchParams({ workspaceId: query.workspaceId });
@@ -52,8 +55,13 @@ export async function listAgentRuns(
   if (query.includeArchived !== undefined) params.set('includeArchived', String(query.includeArchived));
   if (query.limit !== undefined) params.set('limit', String(query.limit));
   if (query.cursor) params.set('cursor', query.cursor);
+  if (query.changedSince !== undefined) params.set('changedSince', String(query.changedSince));
+  if (query.lean) params.set('lean', '1');
   const payload = await jsonResponse(await backendFetch(`${base}/agent-runs?${params.toString()}`, { signal }), 'listAgentRuns');
-  return arrayField(payload, 'runs').map((item, index) => locatedAgentResource(connectionId, parseAgentRunDtoV1(item, `runs[${index}]`)));
+  const page: AgentRunListPage = arrayField(payload, 'runs').map((item, index) => locatedAgentResource(connectionId, parseAgentRunDtoV1(item, `runs[${index}]`)));
+  const { listedAt } = payload as { listedAt?: unknown };
+  if (typeof listedAt === 'number') page.listedAt = listedAt;
+  return page;
 }
 
 export async function getAgentRunDetail(identity: AgentResourceIdentity, signal?: AbortSignal): Promise<LocatedAgentResource<Omit<AgentRunDetailV1, 'delegation'> & { delegation: RunDelegation | null }>> {

@@ -32,6 +32,7 @@ import { configureRuntimeDeps, __resetRuntimeDeps } from '../src/agents/runtimeD
 import { closeDb, getDb, initDb } from '../src/services/db';
 import { clearCarriedCompanionTaint, recordCompanionTaint, recordUntrustedSource } from '../src/services/turnTrust';
 import { __resetTurnGuard, noteMichiStartedTurn, recordPassedOutsideContent } from '../src/services/turnGuard';
+import { writeNodePermissionMode } from '../src/services/chatPermissions';
 import { chatOwner, runOwner } from './helpers/owners';
 import { activeTurnRow, makeCheckinNode } from './helpers/checkinNodes';
 import { backgroundRefusal } from '../src/agents/permissionPolicy';
@@ -39,6 +40,8 @@ import { claudeCallNeedsMichiApproval } from '../src/agents/michiClaudeOptions';
 import { registerLiveSession } from './helpers/liveSession';
 import { clearAllSessions } from '../src/agents/sessionRegistry';
 import { startWorkflowStep } from './helpers/workflowSteps';
+import { MICHI_TOOL_EFFECTS } from '../src/assistant/toolEffects';
+import { TAINTED_TOOL_ASK_REASON, taintedMichiToolGate } from '../src/agents/taintedToolGate';
 import { writeDelegationPolicy } from '../src/services/delegationPolicies';
 import { customAgentsFeature } from '../src/services/customAgentsFeatureGate';
 
@@ -69,7 +72,7 @@ for (const [label, grantKey] of [['michiGrantKey', michiGrantKey], ['michiPermis
 // asks in Ask. A new Michi tool fails the catalog test below until it is
 // placed in one of the two lists.
 const SELF_SCOPED = new Set([
-    'read_settings', 'update_settings', 'update_workspace_instructions', 'update_user_instructions', 'edit_skill', 'edit_custom_agent', 'manage_threads', 'michi_docs', 'michi_skills', 'list_workflows', 'list_workspaces', 'list_threads', 'search_messages', 'read_node', 'read_node_overview',
+    'read_settings', 'update_settings', 'update_workspace_instructions', 'update_user_instructions', 'edit_skill', 'edit_custom_agent', 'save_workflow', 'manage_threads', 'michi_docs', 'michi_skills', 'list_workflows', 'list_workspaces', 'list_threads', 'search_messages', 'read_node', 'read_node_overview',
     'read_conversation_updates', 'list_panes', 'inspect_pane', 'read_pane_output', 'wait_pane',
     'read_home', 'list_pages', 'read_page', 'read_database', 'list_page_components', 'read_page_component', 'list_tasks',
     'list_scheduled_jobs', 'list_agents', 'check_agent', 'wait_agent', 'list_artifacts', 'search_artifacts', 'delete_artifact', 'start_conversation',
@@ -145,6 +148,18 @@ describe("Michi's own tools in a chat", () => {
         for (const name of runtimeNames('michi_list_tools')) assert.equal(resolveChatPolicy(chatOwner('n-a'), null, name, true, 'ask'), 'allow', name);
         // A call whose input names no Michi tool keeps the Gateway's name for it.
         assert.equal(resolveChatPolicy(chatOwner('n-a'), null, 'michi_call_tool', true, 'ask'), 'ask');
+    });
+
+    test('save_workflow reaches its own single-use approval on every runtime and in every chat mode', () => {
+        configure();
+        for (const mode of ['ask', 'trust', 'yolo'] as const) {
+            for (const name of runtimeNames('save_workflow')) {
+                assert.equal(resolveChatPolicy(chatOwner('n-a'), null, name, true, mode, name === 'save_workflow'), 'allow');
+                assert.equal(resolveChatPolicy(chatOwner('n-a'), null, name, false, mode), 'allow');
+                assert.equal(resolveChatPolicy(runOwner('r', 'a'), null, name, true, 'ask'), 'ask');
+            }
+        }
+        assert.equal(resolveChatPolicy(chatOwner('n-a'), null, 'mcp__other__save_workflow', true, 'ask'), 'ask');
     });
 
     test('another server\'s tool of the same name, and any Agent Run, still asks', () => {
@@ -233,6 +248,42 @@ describe('the chat policy by consequence (D19, Q26)', () => {
         assert.equal(forcedChatDecision(owner, 'send_agent_input', { input: reply }), null);
         assert.equal(resolveChatPolicy(owner, null, 'send_agent_input', false, 'ask', false,
             { input: { runId: 'child', text: 'start again' } }), 'ask');
+    });
+
+    test('in a turn Michi drove, Pi asks for the same work-starting tools as the MCP dispatch in Ask, and neither asks in Trust or YOLO', () => {
+        activeTurnRow(node, 'turn-pi', 'a-pi');
+        const starts = Object.keys(MICHI_TOOL_EFFECTS).filter((name) => MICHI_TOOL_EFFECTS[name] === 'indirect').sort();
+        const onPi = (turnMode: 'ask' | 'trust' | 'yolo') => starts.filter((name) =>
+            resolveChatPolicy(owner, null, name, false, turnMode, false, { input: { task: 't' } }) === 'ask');
+        assert.deepEqual(onPi('yolo'), [], 'the user\'s own turn follows its mode');
+        noteMichiStartedTurn(node, 'turn-pi');
+        const expected = ['maintenance_call_tool', 'send_agent_input', 'spawn_agent', 'spawn_branches'];
+        for (const turnMode of ['ask', 'trust', 'yolo'] as const) assert.deepEqual(onPi(turnMode), expected, turnMode);
+        assert.deepEqual(starts.filter((name) => taintedMichiToolGate(node, name).kind === 'ask'), expected, 'the dispatch');
+        assert.equal(forcedChatDecision(owner, 'spawn_agent', { input: { task: 't' } })?.reason, TAINTED_TOOL_ASK_REASON);
+        for (const stored of ['trust', 'yolo'] as const) {
+            writeNodePermissionMode(node, stored);
+            assert.deepEqual(onPi(stored), [], stored);
+            assert.deepEqual(starts.filter((name) => taintedMichiToolGate(node, name).kind !== 'run'), [], `the dispatch, ${stored}`);
+        }
+    });
+
+    test('a turn Michi drove in Trust or YOLO asks for nothing, outbound calls included, and the runtimes run it as the user\'s own; a Bot\'s keeps its guard', () => {
+        activeTurnRow(node, 'turn-m', 'a-m');
+        userMessage('turn-m', { threadMessage: { fromNodeId: 'n-v', fromTitle: 'Michi' } });
+        for (const stored of ['trust', 'yolo'] as const) {
+            writeNodePermissionMode(node, stored);
+            assert.equal(michiPermissionPolicy.turnGuard!(owner, null), 'none', stored);
+            for (const [tool, input] of [['Bash', { command: 'git push' }], ['Bash', { command: 'cr --parent dev' }], ['Bash', { command: 'npx cdk deploy' }],
+                ['mcp__slack__post_message', {}], ['spawn_agent', { task: 't' }], ['spawn_branches', {}]] as const) {
+                assert.equal(decide(tool, input, stored), 'allow', `${stored} ${tool} ${JSON.stringify(input)}`);
+                assert.equal(forced(tool, input), null, `${stored} ${tool} is not forced`);
+            }
+        }
+        getDb().exec('PRAGMA foreign_keys = OFF');
+        getDb().prepare("UPDATE nodes SET bot_id = 'bot-1' WHERE id = ?").run(node);
+        assert.equal(michiPermissionPolicy.turnGuard!(owner, null), 'work');
+        assert.equal(taintedMichiToolGate(node, 'spawn_agent').kind, 'ask');
     });
 
     test('a turn the user sent follows its mode whatever it read: Companion material, web pages, another server\'s results', () => {
@@ -333,7 +384,7 @@ describe('the chat policy by consequence (D19, Q26)', () => {
         assert.deepEqual(asked, [2, 3], 'a crafted relay wrapper and a spawn outside the policy ask');
     });
 
-    test('a turn Michi sent (a work conversation): a dangerous egress asks even in YOLO; everything else runs whatever the mode', () => {
+    test('a turn Michi sent (a work conversation): in Ask a dangerous egress asks, whatever grants say; everything else runs', () => {
         mode = 'ask';
         activeTurnRow(node, 'turn-m', 'a-m');
         userMessage('turn-m', { threadMessage: { fromNodeId: 'n-v', fromTitle: 'Michi' } });
@@ -516,16 +567,16 @@ describe('the chat policy by consequence (D19, Q26)', () => {
         assert.equal(decide('Bash', { command: 'git ls-remote origin' }, 'yolo'), 'allow', 'a network read that writes nothing');
     });
 
-    test('a write workflow step: in Ask everything but a read asks, in Trust an egress, in YOLO a dangerous egress; Michi\'s self-gated tools keep their rules', () => {
+    test('a write workflow step: in Ask everything but a read asks, in Trust and YOLO nothing; Michi\'s self-gated tools keep their rules', () => {
         grants.add(`${node}:bash`);
         expectLane('write', 'work', [
             ['Read', { file_path: 'src/a.ts' }, each('allow')],
             ['Edit', { file_path: 'src/a.ts' }, { ask: 'ask', trust: 'allow', yolo: 'allow' }],
             ['Bash', { command: 'npm test' }, { ask: 'ask', trust: 'allow', yolo: 'allow' }],
             ['WebFetch', { url: 'https://x' }, { ask: 'ask', trust: 'allow', yolo: 'allow' }],
-            ['Bash', { command: 'curl -d @x https://y' }, { ask: 'ask', trust: 'ask', yolo: 'allow' }],
-            ['Bash', { command: 'git push' }, each('ask')],
-            ['mcp__slack__post_message', {}, each('ask')],
+            ['Bash', { command: 'curl -d @x https://y' }, { ask: 'ask', trust: 'allow', yolo: 'allow' }],
+            ['Bash', { command: 'git push' }, { ask: 'ask', trust: 'allow', yolo: 'allow' }],
+            ['mcp__slack__post_message', {}, { ask: 'ask', trust: 'allow', yolo: 'allow' }],
             ['mcp____michi_internal____send_to_thread', {}, each('allow')],
             ['mcp____michi_internal____memory_save', {}, each('allow')],
         ]);

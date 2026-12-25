@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test';
 import { bootBots, createBotsMock, openBots } from '../fixtures/botsFixtures';
 import { controlledStreamState, installControlledChatStream, pushChatStream } from '../fixtures/controlledChatStream';
 import { composerEditor } from '../fixtures/shell';
+import { approvalArmed } from '../fixtures/approvalArm';
 
 test.use({ viewport: { width: 1440, height: 900 } });
 
@@ -208,12 +209,13 @@ for (const [label, optionId] of [['Allow once', 'once'], ['Deny', 'deny']] as co
     await page.locator('.bot-task-row').filter({ hasText: 'Publish review' }).click();
     const card = page.getByRole('group', { name: 'Permission request', exact: true });
     await expect(card).toHaveCount(1);
-    await expect(card).toContainText('cr comment --publish draft-7');
+    await expect(card).toContainText('review-demo publish draft-7');
     await expect(card).toContainText('/work/review');
     await expect(card).toContainText('Builder suggests Allow: I checked the draft; publishing is an outbound action.');
     await expect(page.getByRole('button', { name: 'Allow once', exact: true })).toHaveCount(1);
     await expect(page.getByRole('button', { name: 'Deny', exact: true })).toHaveCount(1);
     await expect(page.getByRole('region', { name: 'Main chat', exact: true }).getByRole('button', { name: /Allow|Deny/ })).toHaveCount(0);
+    await approvalArmed(page);
     await card.getByRole('button', { name: label, exact: true }).click();
     await expect.poll(() => mock.requests.filter((req) => req.path.endsWith('/permission-response'))).toEqual([
       expect.objectContaining({ method: 'POST', path: '/chats/session-approval/permission-response',

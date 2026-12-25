@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { savedPageIdFor } from 'michi-shared';
 import { installUnifiedPages, REVIEW_NOTE, UP_NODE } from '../fixtures/unifiedPagesFixtures';
 import { COMPOSER_EDITOR } from '../fixtures/shell';
 
@@ -48,6 +49,23 @@ test('a reply\'s saved page shows as its card and opens as the HTML itself, with
   await expect(page.frameLocator('[data-saved-page] iframe').locator('#proto')).toBeVisible();
 });
 
+test('an image page\'s card shows its picture filling the shape, cropped about the centre', async ({ page }) => {
+  const mock = await installUnifiedPages(page, { overrides: { custom: async (route) => {
+    if (!new URL(route.request().url()).pathname.endsWith('/mocks/wide.png')) return false;
+    await route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="200"><rect width="640" height="200" fill="#3a6"/></svg>' });
+    return true;
+  } } });
+  Object.assign(mock.pages.pages.get(savedPageIdFor('ctx-card'))!.blocks[0]!, { path: 'mocks/wide.png' });
+  await openChat(page);
+  const picture = page.locator('.pg-card__shot img').first();
+  await expect.poll(() => picture.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth)).toBe(640);
+  expect(await picture.evaluate((img) => {
+    const shape = img.closest('.pg-card__shot')!.getBoundingClientRect();
+    const box = img.getBoundingClientRect();
+    return [shape.width, shape.height, box.x - shape.x, box.y - shape.y, box.width, box.height];
+  })).toEqual([64, 40, -32, 0, 128, 40]);
+});
+
 test('⇧⌘A finds a page by title or old @name and opens Markdown as the file, with Source', async ({ page }) => {
   await installUnifiedPages(page);
   await openChat(page);
@@ -67,6 +85,45 @@ test('⇧⌘A finds a page by title or old @name and opens Markdown as the file,
   await expect(viewer(page).getByRole('heading', { name: 'Workflows plan' })).toBeVisible();
   await viewer(page).getByRole('button', { name: 'Source' }).click();
   await expect(viewer(page)).toContainText('# Workflows plan');
+});
+
+test('Add to chat puts the open notes in the composer beside the page, and they go with the next message once', async ({ page }) => {
+  const prompts: string[] = [];
+  page.on('request', (request) => {
+    if (request.method() === 'POST' && /\/chats\/[^/]+\/message$/.test(new URL(request.url()).pathname)) prompts.push(request.postDataJSON().text);
+  });
+  await installUnifiedPages(page);
+  await openChat(page);
+  await page.keyboard.press('ControlOrMeta+Shift+A');
+  await page.getByRole('dialog', { name: 'Pages' }).getByRole('combobox', { name: 'Find a page' }).fill('workflows-plan');
+  await page.keyboard.press('Enter');
+
+  // One note on a passage, one on the whole page.
+  await viewer(page).getByText('Eleven phases, about 52–64 days.').click({ clickCount: 3 });
+  await page.getByRole('toolbar', { name: 'Selection' }).getByRole('button', { name: 'Note' }).click();
+  await page.getByRole('textbox', { name: 'Note', exact: true }).fill('Too long: cut it to five.');
+  await page.keyboard.press('Enter');
+  await viewer(page).getByRole('button', { name: /^Notes 1/ }).click();
+  const notes = page.getByRole('dialog', { name: 'Notes', exact: true });
+  await notes.getByRole('textbox', { name: 'Add a note' }).fill('Add who owns each phase.');
+  await page.keyboard.press('Enter');
+  const add = notes.getByRole('button', { name: 'Add 2 to chat: Workflows' });
+  await expect(add).toBeVisible();
+  await add.click();
+  await expect(notes).toBeHidden();
+  const pane = page.locator(`.terminal-pane[data-node-id="${UP_NODE}"]`);
+  await expect(pane.locator('.t-ctx-chip')).toHaveCount(2);
+
+  await pane.locator(COMPOSER_EDITOR).first().click();
+  await page.keyboard.press('Enter');
+  await expect.poll(() => prompts.length).toBe(1);
+  expect(prompts[0]).toContain('From artifact "Workflows plan" at `docs/plan.md`:\n\n> Eleven phases, about 52–64 days.');
+  expect(prompts[0]).toContain('Too long: cut it to five.');
+  expect(prompts[0]).toContain('Add who owns each phase.');
+  // The conversation has both now: the list keeps them open and offers neither again.
+  await viewer(page).getByRole('button', { name: /^Notes 2/ }).click();
+  await expect(notes).toContainText('Add who owns each phase.');
+  await expect(notes.getByRole('button', { name: /to chat/ })).toHaveCount(0);
 });
 
 test('a moved file shows as missing while its notes stay on the page', async ({ page }) => {

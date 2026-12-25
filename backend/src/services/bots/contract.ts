@@ -191,13 +191,3 @@ export interface BotWakeService {
   /** Owe one wake of the Bot's main chat, inside the transaction that made the reason true. */
   owe(ownerUserId: string, botId: string, input: BotWakeInput): void;
 }
-
-/** For test fakes: a service whose every call throws 'unavailable'. */
-export function unimplemented<T extends object>(name: string): T {
-  return new Proxy({} as T, {
-    get(_target, prop) {
-      if (prop === 'then') return undefined;
-      return () => { throw new BotError('unavailable', `${name}.${String(prop)} is not implemented yet`); };
-    },
-  });
-}

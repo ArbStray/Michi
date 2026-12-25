@@ -291,13 +291,15 @@ it.each([502, 504])('keeps a POST answered %i by a gateway outcome unknown and n
   } finally { vi.unstubAllGlobals(); }
 });
 
-it('keeps the code of a send the backend refused before the turn began', async () => {
-  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: 'Session changed', code: 'turn_begin_failed' }), { status: 409 })));
+it.each([409, 503])('keeps a %i refusal before the turn began without resending', async (status) => {
+  const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: 'Message not started: the backend is restarting. Please try again.', code: 'turn_begin_failed' }), { status }));
+  vi.stubGlobal('fetch', fetchMock);
   const onErrorPayload = vi.fn();
   streamMessage('refused-chat', 'hi', { onErrorPayload }, { turnId: 'refused-original' });
   try {
     await vi.waitFor(() => expect(onErrorPayload).toHaveBeenCalledOnce());
     expect(onErrorPayload).toHaveBeenCalledWith(expect.objectContaining({ code: 'turn_begin_failed', turnId: 'refused-original' }));
+    expect(fetchMock).toHaveBeenCalledOnce();
   } finally { vi.unstubAllGlobals(); }
 });
 

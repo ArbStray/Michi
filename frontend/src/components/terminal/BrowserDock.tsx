@@ -2,7 +2,6 @@ import React, { useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { BrowserPaneItem } from '../../state/paneItems';
 import { useChatActions } from '../../state/chatStore';
-import { usePrefs } from '../../state/prefs';
 import ResizeHandle from '../ResizeHandle';
 import BrowserPane from './BrowserPane';
 import PaneCaption from './PaneCaption';
@@ -11,7 +10,6 @@ import PaneErrorBoundary from './PaneErrorBoundary';
 /** A normal pane pinned outside the scrolling strip; its caption lives in the topbar. */
 export default function BrowserDock({ items, focusedPane }: { items: BrowserPaneItem[]; focusedPane: string | null }) {
   const { focusPane, closePane, setPaneWidth, reorderPane } = useChatActions();
-  const { prefs } = usePrefs();
   const dockRef = useRef<HTMLDivElement>(null);
   const [captionHost, setCaptionHost] = useState<HTMLElement | null>(null);
   const [selection, setSelection] = useState(items.find(item => item.id === focusedPane)?.id ?? items[0]?.id);
@@ -54,14 +52,21 @@ export default function BrowserDock({ items, focusedPane }: { items: BrowserPane
     };
   }, []);
 
+  /** The dock's line from the panes: its left border. */
+  const dockGap = () => (dockRef.current ? parseFloat(getComputedStyle(dockRef.current).borderLeftWidth) || 0 : 0);
   if (!selected) return null;
   const focused = focusedPane === selected.id || focusedPane === null;
   const width = dragWidth ?? selected.width;
+  // The strip's line stands between the panes and the dock: its left border,
+  // the gap wide and in the line's colour (index.css --term-pane-line), so
+  // the dock's measured width (the topbar's --browser-dock-width) includes it.
   return <div ref={dockRef} data-browser-dock data-node-id={selected.id} style={{
     position: 'relative', display: 'flex', flexDirection: 'column', flexShrink: 0,
-    width: width === undefined ? '50%' : `calc(${width}px + 2 * var(--term-dashboard-padding, 0px))`,
-    maxWidth: '50%', boxSizing: 'border-box', padding: 'var(--term-dashboard-padding, 0px)',
+    // Half the row and half the gap: the dock's page is then as wide as the strip beside it.
+    width: width === undefined ? 'calc(50% + var(--term-dashboard-gap, 0px) / 2)' : `calc(${width}px + 2 * var(--term-dashboard-padding, 0px) + var(--term-dashboard-gap, 0px))`,
+    maxWidth: 'calc(50% + var(--term-dashboard-gap, 0px) / 2)', boxSizing: 'border-box', padding: 'var(--term-dashboard-padding, 0px)',
     minWidth: 0, minHeight: 0, background: 'var(--term-bg)', overflow: 'hidden',
+    borderLeft: 'var(--term-dashboard-gap, 0px) solid var(--term-pane-line, transparent)',
   }}>
     {captionHost && createPortal(<div data-browser-caption style={{
       display: 'flex', alignItems: 'center', minWidth: 0, flex: 1,
@@ -70,7 +75,6 @@ export default function BrowserDock({ items, focusedPane }: { items: BrowserPane
       // No focus dim: the native page cannot be dimmed, so dimming only its
       // caption and chrome would make them read as a darker frame.
       background: 'var(--term-pane-bg)', color: 'var(--term-fg)',
-      borderRight: prefs.paneRules ? '1px solid var(--term-line)' : 'none',
     }}>
       {items.length > 1 && <select aria-label="Browser pages" value={selected.id}
         onChange={event => { setSelection(event.target.value); focusPane(event.target.value); }}
@@ -89,11 +93,12 @@ export default function BrowserDock({ items, focusedPane }: { items: BrowserPane
       <PaneErrorBoundary paneId={item.id}><BrowserPane item={item} active={item.id === selected.id} /></PaneErrorBoundary>
     </div>)}
     <ResizeHandle paneRef={dockRef} side="left" label="Resize browser"
-      max={() => (dockRef.current?.parentElement?.clientWidth ?? 0) / 2}
+      max={() => ((dockRef.current?.parentElement?.clientWidth ?? 0) + dockGap()) / 2}
       onResize={next => {
         const padding = parseFloat(getComputedStyle(dockRef.current!).paddingLeft) || 0;
+        const gap = dockGap();
         const available = dockRef.current?.parentElement?.clientWidth ?? next * 2;
-        dragWidthRef.current = Math.max(1, Math.min(next, available / 2) - padding * 2);
+        dragWidthRef.current = Math.max(1, Math.min(next, (available + gap) / 2) - padding * 2 - gap);
         setDragWidth(dragWidthRef.current);
       }}
       onResizeEnd={() => {

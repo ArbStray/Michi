@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import { useChatStore, useChatNodesSnapshot, selectAllChats } from '../../state/chatStore';
 import { isVisibleConversationNode } from '../../state/conversationVisibility';
-import { threadDisplayTitle } from '../../state/displayTitle';
 import { buildCommands, commandScore, matchRanges, rankCommands, selectRecentThreads, Command, CommandGroup, PageId, type MatchRange } from '../../state/commands';
 import { addToHomeDraft } from '../../state/homeDraft';
 import { workspacesByRecentUse } from '../../state/home/homeWorkspaceOrder';
@@ -33,6 +32,7 @@ import { useCommandContext } from './useCommandContext';
 import { openCompanionPanel } from '../../state/companion/companionPanel';
 import { useKeymap } from '../../state/keymap';
 import { useWorkflowsSettingsShown } from '../../state/workflowScriptsAvailability';
+import { findTreeIdForNode } from '../../state/tree';
 
 /** A match is words on the accent: the accent button's fill and ink (TK-04), which read with any picked accent. */
 const MATCH_INK = { background: 'var(--term-accent-btn-bg)', color: 'var(--term-accent-btn-fg)' } as const;
@@ -199,6 +199,7 @@ const OPENING_ROWS = new Set(['companion.ask']);
 
 /** Settings rows the palette lists at most; the Settings window's search lists the rest. */
 const SETTING_ROWS = 5;
+const CHAT_ROWS = 5;
 
 export default function CommandPalette({
   onClose,
@@ -294,7 +295,19 @@ export default function CommandPalette({
     onClose();
   }, [revealNode, onClose, openInBotMode]);
 
-  const allChats = useMemo(() => selectAllChats({ projects: userProjects, nodes: nodesSnapshot }), [userProjects, nodesSnapshot]);
+  const allChats = useMemo(() => {
+    const projectsById = new Map(userProjects.map(project => [project.id, project]));
+    const activityByProject = new Map(userProjects.map(project => [project.id,
+      new Map(project.trees.map(tree => [tree.id, tree.lastActiveAt ?? tree.createdAt])),
+    ]));
+    return selectAllChats({ projects: userProjects, nodes: nodesSnapshot }).map(chat => {
+      const project = projectsById.get(chat.projectId);
+      const treeId = project && project.trees.length > 0 ? findTreeIdForNode(chat.id, project) : null;
+      const node = nodesSnapshot[chat.id];
+      return { ...chat, lastActiveAt: (treeId ? activityByProject.get(chat.projectId)?.get(treeId) : undefined)
+        ?? node?.lastCompletedAt ?? node?.lastAssistantAt ?? 0 };
+    });
+  }, [userProjects, nodesSnapshot]);
 
   // Live workspaces offered as direct jump targets — exclude deleted/archived
   // and the currently-active one (jumping to where you already are is a no-op).
@@ -322,14 +335,6 @@ export default function CommandPalette({
   // a pane) the palette offers none of that workspace's threads: archiving
   // the assistant's thread would start a new conversation behind the panel.
   const threadProject = isSystemWorkspace(activeProject) ? null : activeProject;
-  const liveTrees = useMemo(
-    () => (threadProject?.trees ?? []).filter((t) => !t.archivedAt).map((t) => ({ id: t.id, name: threadDisplayTitle(t, nodesSnapshot[t.rootNodeId], 'Untitled') })),
-    [threadProject, nodesSnapshot],
-  );
-  const archivedTrees = useMemo(
-    () => (threadProject?.trees ?? []).filter((t) => !!t.archivedAt).map((t) => ({ id: t.id, name: threadDisplayTitle(t, nodesSnapshot[t.rootNodeId], 'Untitled') })),
-    [threadProject, nodesSnapshot],
-  );
 
   // Recent: the latest threads across the user's workspaces, less the one on
   // screen (opening it again changes nothing).
@@ -352,8 +357,8 @@ export default function CommandPalette({
 
   const cmds = useMemo<Command[]>(() => buildCommands({
     ...context, allChats, workspaces, switchWorkspace, openBotConversation: openInBotMode,
-    recentThreads, openThread, liveTrees, archivedTrees,
-  }, keymap), [context, allChats, workspaces, switchWorkspace, openInBotMode, recentThreads, openThread, liveTrees, archivedTrees, keymap]);
+    recentThreads, openThread,
+  }, keymap), [context, allChats, workspaces, switchWorkspace, openInBotMode, recentThreads, openThread, keymap]);
   // Settings by name or by the words Settings' own search knows (its index,
   // settingsSearch.ts), over the pages this window lists. Picking one opens
   // Settings there and points at the setting, as a pick in Settings does.
@@ -393,9 +398,6 @@ export default function CommandPalette({
     // Best first, so each section below lists its rows best first.
     const base = q ? rankCommands(cmds, query) : cmds;
     const shown = base.filter((c) => {
-      // Suppress "Switch to thread ▸ …" rows — they overlap visually with chat rows
-      // whose titles match the tree name. Tree navigation already lives in the sidebar.
-      if (c.id.startsWith('thread.switch.')) return false;
       // The empty view is Recent, then Navigate and Actions. Workspace jumps
       // and chats are search-only: typing surfaces them (filtered by the
       // query) and the Chats rows then cover what Recent listed.
@@ -405,7 +407,10 @@ export default function CommandPalette({
     });
     // Settings' search has ranked its own rows.
     shown.push(...settingRows);
-    return SECTIONS.flatMap(([group]) => shown.filter((c) => c.group === group));
+    return SECTIONS.flatMap(([group]) => {
+      const rows = shown.filter((c) => c.group === group);
+      return group === 'chat' ? rows.slice(0, CHAT_ROWS) : rows;
+    });
   }, [cmds, query, settingRows]);
   const showRecents = !query.trim();
   // Messages are searched once typing pauses; until they answer, nothing is known not to match.
@@ -639,6 +644,7 @@ export default function CommandPalette({
                         {c.meta ? <span className="michi-menu-caption michi-menu-sublabel">{c.meta}</span> : null}
                       </span>
                       {where ? <span className="michi-menu-caption michi-menu-where">{where}</span> : null}
+                      {c.at !== undefined ? <span className="michi-menu-keys palette-time">{relativeTime(c.at)}</span> : null}
                       {keys ? <span className="michi-menu-keys">{keys}</span> : null}
                     </MenuItem>
                   );

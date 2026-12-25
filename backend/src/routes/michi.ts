@@ -1,6 +1,6 @@
 import { setSessionHandoffReceipt } from '../services/handoffReceipt';
-import type { HandoffReceipt } from 'michi-shared';
-import { clearPendingChatModel, pendingChatModel, queueChatModelChange, setChatSessionModel } from '../services/chatModelChange';
+import { isReasoningLevel, type HandoffReceipt } from 'michi-shared';
+import { chatModelSelectionResponse, clearPendingChatModel, pendingChatModel, queueChatModelChange, setChatSessionModel } from '../services/chatModelChange';
 import { refuseBotSelection, refuseBotSettings, BotSettingsError } from '../services/bots/registry/settings';
 import { botEvents, encodeBotsChangedEvent } from '../services/bots/events';
 import { beginSse } from "../services/httpSse";
@@ -24,7 +24,7 @@ import {
 import { ensureWorkConversationCwd } from "../services/workConversationWorktree";
 import { randomUUID } from "node:crypto";
 import { CheckinSessionError, ChatManager, ExtraContext, PrimaryAgentBindingError, primaryAgentSessionOptions } from "../services/chatManager";
-import { assistantPurposeOf, assistantTargetWorkspace, isAssistantNode } from "../assistant/identity";
+import { assistantPurposeOf, assistantTargetWorkspace, checkinNodesAmong, isAssistantNode } from "../assistant/identity";
 import { bindBotUserInput } from '../agents/botUserInput';
 import { companionStartTaint } from "../assistant/startTaint";
 import { sessionReplayTranscript } from "../agents/sessionReplayView";
@@ -45,13 +45,15 @@ import { log } from "../services/logger";
 import * as sessionRegistry from "../agents/sessionRegistry";
 import { chatOwner } from "../agents/ownerMapping";
 import { chatHub, TurnGuardError, type BackgroundCursor, type HubSubscriber } from "../agents/chatHub";
+import { assertTurnCanStart } from "../agents/chatTurnGuards";
 import { encodeScheduledJobEvent, encodeScheduledJobsChangedEvent, scheduledJobEvents } from "../services/scheduledJobs/events";
 import { attentionFeed } from "../services/attention/attentionFeed";
 import { runningWorkIndex } from "../services/runningWork/runningWorkService";
 import { skipSessionUserInput, answerChatPermission, getSessionByIdentifier, resolvePublicNodeId } from "../services/chatPermissionAnswers";
-import { CHAT_SETTINGS_CHANGED_EVENT } from 'michi-shared';
+import { CHAT_SETTINGS_CHANGED_EVENT, UI_COMMAND_WAITING_EVENT } from 'michi-shared';
 import { subscribeChatSettings } from '../services/chatSettingEvents';
 import { encodeWorkspaceStructureChangedEvent, structureEvents } from "../services/structureEvents";
+import { urlOpenRequests } from "../services/urlOpenRequests";
 import { HEARTBEAT_INTERVAL_MS } from "../config/constants";
 import { CHAT_STREAM_EVENTS, encodeChatStreamEvent, encodeRunningWorkFrame, isNoAppliedTurnCursor, TURN_ERROR_CODES } from "michi-shared";
 import {
@@ -79,8 +81,8 @@ import { crewMemoryModeFor } from "../services/crewMemory";
 import {
     getAiGlobalContext,
     getNode,
-    getNodeAppliedCursor,
     getNodeSessionBinding,
+    readNodeReplayCursors,
     getNodeWorkspaceId,
     getSavedTurn,
     getWorkspace,
@@ -98,7 +100,7 @@ import {
     toBranchContext,
     type BranchBoundary,
 } from "../services/branchBoundary";
-import { multiModelForkBoundary, rebuildInheritance } from "../services/sessionRestore";
+import { rebuildInheritance, restoreSessionMode } from "../services/sessionRestore";
 import { ensureRequestedGraphNode } from "./graphPrerequisite";
 import { acquireSessionRestoreLock, loadNativeSession, NativeResumeFailedError, nativeResumeIdFor } from '../services/nativeResume';
 import { matchesSessionMcpPolicy } from 'michi-runtime/internal/core/sessionAcquisition';
@@ -208,14 +210,25 @@ function readBackgroundCursors(raw: unknown): Record<string, BackgroundCursor> {
     return out;
 }
 
-/** The chat's node and the latest turn SQLite applied for it (owner-scoped in cloud mode). */
-function durableBackgroundCursor(chatId: string, ownerUserId: string | null): { nodeId: string; cursor?: BackgroundCursor } | null {
-    const binding = getNodeSessionBinding(chatId, ownerUserId);
-    if (!binding) return null;
-    const row = getNodeAppliedCursor(binding.nodeId);
-    return row?.last_applied_turn_id && typeof row.last_applied_seq === 'number'
-        ? { nodeId: binding.nodeId, cursor: { turnId: row.last_applied_turn_id, seq: row.last_applied_seq } }
-        : { nodeId: binding.nodeId };
+/**
+ * Each chat's node and the latest turn SQLite applied for it (owner-scoped in
+ * cloud mode), null for a chat no node is bound to. A window asks for every
+ * chat it holds, thousands of them, so they are read together. A check-in's
+ * chat is left out (w2-fix D13): no cursor names its node or its turns.
+ */
+function durableBackgroundCursors(chatIds: readonly string[], ownerUserId: string | null): Map<string, { nodeId: string; cursor?: BackgroundCursor } | null> {
+    const rows = readNodeReplayCursors(chatIds, ownerUserId);
+    const checkins = checkinIdsAmong([...chatIds, ...[...rows.values()].map((row) => row.nodeId)]);
+    const out = new Map<string, { nodeId: string; cursor?: BackgroundCursor } | null>();
+    for (const chatId of chatIds) {
+        const row = rows.get(chatId);
+        if (checkins.has(chatId) || (row && checkins.has(row.nodeId))) continue;
+        if (!row) out.set(chatId, null);
+        else out.set(chatId, row.last_applied_turn_id && typeof row.last_applied_seq === 'number'
+            ? { nodeId: row.nodeId, cursor: { turnId: row.last_applied_turn_id, seq: row.last_applied_seq } }
+            : { nodeId: row.nodeId });
+    }
+    return out;
 }
 
 function ensureCloudWorkspaceRow(userId: string | undefined, workspaceId: string | null | undefined): void {
@@ -290,6 +303,11 @@ function checkinPurposeId(id: unknown): boolean {
     if (typeof id !== 'string' || !id) return false;
     if (isCheckinNodeId(id)) return true;
     try { return assistantPurposeOf(id) === 'checkin'; } catch { return false; }
+}
+
+/** checkinPurposeId for many ids, their purposes read in one query. */
+function checkinIdsAmong(ids: readonly string[]): Set<string> {
+    try { return checkinNodesAmong(ids); } catch { return new Set(ids.filter(isCheckinNodeId)); }
 }
 
 /**
@@ -377,7 +395,7 @@ function sendAgentRouteError(res: express.Response, err: unknown): void {
         return;
     }
     if (err instanceof TurnGuardError) {
-        res.status(400).json({ code: err.code, error: err.message });
+        res.status(err.code === TURN_ERROR_CODES.beginFailed ? 503 : 400).json({ code: err.code, error: err.message });
         return;
     }
     if (err instanceof PrimaryAgentBindingError) {
@@ -417,6 +435,13 @@ class TurnBusyError extends Error {}
  * place is kept ahead of the agent turns queued there (ChatHub.notePersonWaiting).
  */
 function waitForTurn(res: express.Response, nodeId: string, turnId: string | undefined): express.Response {
+    // A restarting backend cannot accept a retry when the current turn releases the chat.
+    try {
+        assertTurnCanStart(chatHub.isShuttingDown());
+    } catch (err) {
+        sendAgentRouteError(res, err);
+        return res;
+    }
     if (turnId) chatHub.notePersonWaiting(nodeId, turnId);
     return res.status(409).json({
         error: "Waiting for the previous response to finish.",
@@ -987,23 +1012,19 @@ export function setupMichiRoutes(chatManager: ChatManager) {
             const compatible = runtimeChanged || (runtime.capabilities.nativeResume && !nativeResumeEnabled);
             // Posted check-ins replay as one-line facts (DESIGN-v2 §2.8 T2).
             const transcript = compatible ? replayTranscript(resolvedNodeId, req.user?.id) : [];
-            // Pi replays the history as its own turns; other runtimes read it as one prior-context block.
-            // Multi-model branches: a fresh one inherits nothing, a fork its cut of the caller.
-            const forkBoundary = compatible && row?.multi_model_run_id && row.fresh_context !== 1
-                ? multiModelForkBoundary(resolvedNodeId, row.parent_node_id ?? undefined, isCloud ? req.user?.id : undefined)
-                : null;
+            const inherited = !canReuse && compatible ? rebuildInheritance({
+                nodeId: resolvedNodeId, row, parentChatId: row?.parent_node_id ?? undefined,
+                hasBranchContext: false, userId: isCloud ? req.user?.id : undefined,
+            }) : null;
             const replay = compatible && descriptorOf(runtime).topology.historyReplay !== 'messages'
                 ? buildCompatibleResumeContextWithReceipt(transcript, { nodeId: resolvedNodeId, title: row?.title ?? null }) : null;
             const session = canReuse ? live : compatible
                 ? await runtime.newSession({
                     ...loadOptions,
-                    ...(row?.fresh_context === 1 ? {}
-                        : row?.multi_model_run_id ? (forkBoundary ? { branchContext: toBranchContext(forkBoundary) } : {})
-                        : { parentChatId: row?.parent_node_id ?? undefined }),
-                    ...(descriptorOf(runtime).topology.historyReplay === 'messages' ? { replayHistory: transcript } : {
-                        mergeContexts: [replay?.context]
-                            .filter((value): value is string => !!value),
-                    }),
+                    parentChatId: inherited?.parentChatId,
+                    ...(descriptorOf(runtime).topology.historyReplay === 'messages' ? { replayHistory: transcript } : {}),
+                    mergeContexts: [inherited?.context, replay?.context]
+                        .filter((value): value is string => !!value),
                 })
                 : runtime.capabilities.nativeResume
                 ? await loadNativeSession(runtime, loadOptions, nativeResumeIdFor(runtime, row))
@@ -1011,6 +1032,7 @@ export function setupMichiRoutes(chatManager: ChatManager) {
             if (!session) return res.status(404).json({ error: 'Native session is unavailable' });
             sessionRegistry.registerSession(session, req.user?.id ?? null);
             try {
+                if (!canReuse) await restoreSessionMode(session, row);
                 await persistResumeBinding(resolvedNodeId, session, {
                     runtimeId, modelId: session.currentModelId ?? requestedModel ?? null,
                     providerId: loadOptions.provider ?? null, reasoning: loadOptions.reasoning,
@@ -1030,6 +1052,7 @@ export function setupMichiRoutes(chatManager: ChatManager) {
                 currentModeId: session.currentModeId ?? null,
                 sessionState: session.getSessionState?.(),
                 runtimeId: session.runtimeId,
+                pendingModelChange: pendingChatModel(getNode(resolvedNodeId)!),
             });
         } catch (err) {
             console.warn(`session/load failed for ${chatId}:`, err);
@@ -1045,7 +1068,20 @@ export function setupMichiRoutes(chatManager: ChatManager) {
         if (refuseCheckinNode(res, nodeId, req.body?.chatId, req.body?.parentChatId)) return;
         const routeStart = Date.now();
         startupMark("ensure_session_route_start", { nodeId });
-        const body = (req.body ?? {}) as Record<string, unknown>;
+        const body = { ...(req.body ?? {}) } as Record<string, unknown>;
+        if (body.branchSelection !== undefined) {
+            const selection = body.branchSelection;
+            if (!selection || typeof selection !== 'object' || Array.isArray(selection)
+                || !('runtimeId' in selection) || typeof selection.runtimeId !== 'string' || !selection.runtimeId.trim()
+                || !('modelId' in selection) || typeof selection.modelId !== 'string' || !selection.modelId.trim()
+                || ('providerId' in selection && typeof selection.providerId !== 'string')
+                || ('reasoning' in selection && selection.reasoning != null && !isReasoningLevel(selection.reasoning))) {
+                return res.status(400).json({ error: 'Invalid branch model selection' });
+            }
+            Object.assign(body, { runtimeId: selection.runtimeId, modelId: selection.modelId,
+                providerId: 'providerId' in selection ? selection.providerId : undefined,
+                reasoning: 'reasoning' in selection ? selection.reasoning : undefined, manualModelSelection: true });
+        }
         if (body.crewMemoryMode !== undefined && !isCrewMemoryMode(body.crewMemoryMode)) {
             return res.status(400).json({ error: "Invalid Crew memory mode" });
         }
@@ -1123,6 +1159,38 @@ export function setupMichiRoutes(chatManager: ChatManager) {
             let branchBoundary: BranchBoundary | undefined;
             let branchContext: ReturnType<typeof toBranchContext> | undefined;
             const row = getNode(nodeId);
+            const freshBranch = !!row?.parent_node_id && !row.acp_session_id && !row.external_session_id;
+            // Only a selection the user made for this branch is checked against the catalog;
+            // one inherited from the parent was validated when the parent bound it.
+            const explicitBranchSelection = body.branchSelection !== undefined || body.manualModelSelection === true;
+            if (body.branchSelection !== undefined && !freshBranch) {
+                // A lost ensure-session response can resend the creation request.
+                const sameSelection = row?.parent_node_id && body.runtimeId === row.runtime_id && body.modelId === row.model_id
+                    && (body.providerId === undefined || normalizeSignaturePart(body.providerId) === row.provider_id)
+                    && (body.reasoning === undefined || normalizeReasoning(body.reasoning) === normalizeReasoning(row.reasoning));
+                if (!sameSelection) return res.status(400).json({ error: 'A branch selection requires a new branch' });
+                body.manualModelSelection = false;
+            }
+            if (freshBranch && row) {
+                // Resolve the durable, owner-scoped cut before reading the parent's selection.
+                branchBoundary = resolveBranchBoundary({ childNodeId: nodeId, parentNodeId: parentChatId, userId: michiUserId });
+                const parent = branchBoundary && getNode(branchBoundary.parentNodeId);
+                if (parent && (parent.workspace_id !== row.workspace_id || parent.tree_id !== row.tree_id)) {
+                    return res.status(409).json({ code: 'BRANCH_PARENT_UNAVAILABLE', error: 'The branch parent is outside this thread.' });
+                }
+                const next = parent && pendingChatModel(parent);
+                if (parent && body.manualModelSelection !== true
+                    && (!body.runtimeId || body.runtimeId === parent.runtime_id)
+                    && (!body.providerId || body.providerId === parent.provider_id)) {
+                    body.runtimeId ??= parent.runtime_id;
+                    body.providerId ??= parent.provider_id;
+                    if (next) Object.assign(body, { modelId: next.modelId, reasoning: next.reasoning });
+                    else {
+                        body.modelId ??= parent.model_id;
+                        body.reasoning ??= parent.reasoning;
+                    }
+                }
+            }
             const pending = row && pendingChatModel(row);
             const explicitSelection = body.manualModelSelection === true
                 || (body.runtimeId && body.runtimeId !== row?.runtime_id)
@@ -1171,7 +1239,7 @@ export function setupMichiRoutes(chatManager: ChatManager) {
                 ?? boundSignature?.runtimeId ?? cfg.runtime;
             const runtime = getRuntime(runtimeId);
             if (!runtime) {
-                return res.status(500).json({ error: `Unknown agent runtime: ${runtimeId}` });
+                return res.status(freshBranch ? 400 : 500).json({ error: `Unknown agent runtime: ${runtimeId}` });
             }
             const persistedBinding = nativeResumeIdFor(runtime, row);
             const liveSession = sessionRegistry.getSessionForOwner(nodeId, chatOwner(nodeId), req.user?.id ?? null)
@@ -1220,7 +1288,19 @@ export function setupMichiRoutes(chatManager: ChatManager) {
                     && (liveSession.currentModelId ?? null) === targetSignature.modelId
                     && signaturesEqual(boundSignature, targetSignature);
                 if (!settingsAlreadyValidated) {
+                    const validateBranchSelection = freshBranch && explicitBranchSelection;
+                    if (validateBranchSelection && targetSignature.modelId) {
+                        const models = runtime.listModels ? await runtime.listModels({ provider: targetSignature.providerId ?? undefined }) : [];
+                        if ((body.branchSelection !== undefined || body.manualModelSelection === true || runtime.capabilities.models || runtime.capabilities.providerModels)
+                            && !models.some(model => model.id === targetSignature.modelId)) {
+                            return res.status(400).json({ error: 'Choose a model listed for this conversation’s runtime and provider.' });
+                        }
+                    }
                     const effort = await getModelReasoningOptions(runtime, targetSignature.modelId, targetSignature.providerId, requestedReasoning);
+                    if (validateBranchSelection && (effort.modelId !== targetSignature.modelId
+                        || (body.reasoning != null && (!isReasoningLevel(body.reasoning) || !effort.levels.includes(body.reasoning))))) {
+                        return res.status(400).json({ error: 'This model does not support the requested selection.' });
+                    }
                     targetSignature.modelId = effort.modelId ?? targetSignature.modelId;
                     targetSignature.reasoning = effort.value ?? null;
                 }
@@ -1289,9 +1369,9 @@ export function setupMichiRoutes(chatManager: ChatManager) {
             // A host command can bind a blank child before its first prompt.
             // If that native session later disappears, rebuild from the saved
             // branch cut rather than inheriting the parent's current tail.
-            if (!session && transcript.length === 0) {
+            if (!session) {
                 try {
-                    branchBoundary = resolveBranchBoundary({
+                    branchBoundary ??= resolveBranchBoundary({
                         childNodeId: nodeId,
                         parentNodeId: parentChatId,
                         userId: michiUserId,
@@ -1313,13 +1393,13 @@ export function setupMichiRoutes(chatManager: ChatManager) {
                     await retireLiveSession(liveSession);
                     liveSessionRetired = true;
                 }
-                session = await tryForkChatSession(runtime, {
+                session = transcript.length === 0 ? await tryForkChatSession(runtime, {
                     cwd, parentChatId: effectiveParentChatId, branchContext,
                     mergeContexts, ...artifactManifestOptions(), enableFollowUps,
                     model: targetSignature.modelId, provider: targetSignature.providerId,
                     reasoning: targetSignature.reasoning, sessionId: nodeId, workspaceId,
                     ownerUserId: req.user?.id ?? null, ...primaryAgentSessionOptions(primaryAgent),
-                }) ?? undefined;
+                }) ?? undefined : undefined;
                 if (session) {
                     sessionRegistry.registerSession(session, req.user?.id ?? null);
                     resumeReason = 'native_fork';
@@ -1337,9 +1417,7 @@ export function setupMichiRoutes(chatManager: ChatManager) {
                     title: row?.title ?? null,
                 });
 
-                // When the parent session is dead in memory (or parentChatId
-                // was nulled during hydration), the parent's stored transcript
-                // is a merge context so the child still gets ancestor history.
+                // Rebuild from each durable fork cut, independent of live session history.
                 const inherited = rebuildInheritance({
                     nodeId, row, parentChatId: effectiveParentChatId, hasBranchContext: !!branchContext, userId: michiUserId,
                 });
@@ -1375,28 +1453,11 @@ export function setupMichiRoutes(chatManager: ChatManager) {
                 });
                 sessionRegistry.registerSession(session, req.user?.id ?? null);
                 if (branchContext) resumeReason = 'text_fallback';
-
-                // Apply the caller's explicit agent pick before the first
-                // prompt. This block only runs for a newly constructed runtime
-                // session; live/exact resumes returned above are untouched.
-                // A bad/unsupported mode must not fail session creation.
-                if (
-                    requestedModeId &&
-                    session.setMode &&
-                    session.currentModeId !== requestedModeId
-                ) {
-                    try {
-                        await session.setMode(requestedModeId);
-                    } catch (err) {
-                        console.warn(
-                            `Failed to apply desired mode ${requestedModeId} on ${session.id}:`,
-                            err,
-                        );
-                    }
-                }
             }
 
             try {
+                // A requested mode is for a session this call created, not one it resumed.
+                if (session !== liveSession) await restoreSessionMode(session, row, resumeStrategy === 'exact' ? null : requestedModeId);
                 await persistResumeBinding(nodeId, session, targetSignature, null, session === liveSession);
             } catch (error) {
                 // Do not let a subsequent ensure reuse an uncommitted replacement.
@@ -1462,6 +1523,7 @@ export function setupMichiRoutes(chatManager: ChatManager) {
                 modelId: targetSignature.modelId,
                 reasoning: targetSignature.reasoning,
                 lastUsedUpdated,
+                pendingModelChange: pendingChatModel(getNode(nodeId)!),
                 resumeFingerprint: null,
                 resumeStrategy,
                 resumeReason,
@@ -1509,6 +1571,14 @@ export function setupMichiRoutes(chatManager: ChatManager) {
         let turnId: string | undefined = typeof req.body?.turnId === 'string' && req.body.turnId.length > 0
             ? req.body.turnId
             : undefined;
+        try {
+            assertTurnCanStart(chatHub.isShuttingDown());
+        } catch (err) {
+            // An existing receipt still means this request already ran, even during shutdown.
+            if (turnAlreadyBegan(turnId)) return res.status(409).json(TURN_ALREADY_BEGAN);
+            sendAgentRouteError(res, err);
+            return;
+        }
         const routeStart = Date.now();
         const session = getSessionByIdentifier(requestedIdentifier, req.user?.id ?? null);
         const nodeId = session?.id ?? null;
@@ -1622,10 +1692,11 @@ export function setupMichiRoutes(chatManager: ChatManager) {
         const releaseRestore = await acquireSessionRestoreLock(nodeId);
         let started;
         try {
-            const currentSession = getSessionByIdentifier(requestedIdentifier, req.user?.id ?? null);
-            if (!currentSession || currentSession.id !== nodeId) throw new Error('Session changed before turn start; retry the message');
             // A duplicate of this request may have started it while this one waited.
             if (turnAlreadyBegan(turnId)) return res.status(409).json(TURN_ALREADY_BEGAN);
+            assertTurnCanStart(chatHub.isShuttingDown());
+            const currentSession = getSessionByIdentifier(requestedIdentifier, req.user?.id ?? null);
+            if (!currentSession || currentSession.id !== nodeId) throw new Error('Session changed before turn start; retry the message');
             // Another request may have started while this one waited for the
             // restore lock, or its iterator may still be releasing the runtime.
             // The same test as startTurn's (humanOrigin below), with nothing awaited in between.
@@ -1640,7 +1711,8 @@ export function setupMichiRoutes(chatManager: ChatManager) {
             });
         } catch (err) {
             if (err instanceof TurnGuardError) {
-                return res.status(err.code === 'checkin_node' ? 409 : 400).json({ error: err.message, code: err.code });
+                sendAgentRouteError(res, err);
+                return;
             }
             return res.status(409).json({
                 error: (err as Error).message,
@@ -1834,12 +1906,9 @@ export function setupMichiRoutes(chatManager: ChatManager) {
         const raw: unknown = req.body?.chatIds;
         if (!Array.isArray(raw)) return res.status(400).json({ error: "chatIds must be an array" });
         const cursors: Record<string, BackgroundCursor & { nodeId: string }> = {};
-        for (const chatId of raw.slice(0, MAX_BACKGROUND_CURSORS)) {
-            if (typeof chatId !== "string" || !chatId) continue;
-            // As in the feed below (w2-fix D13): no cursor names a check-in's node or turns.
-            if (checkinPurposeId(chatId)) continue;
-            const durable = durableBackgroundCursor(chatId, backgroundUserId ?? null);
-            if (durable?.cursor && !checkinPurposeId(durable.nodeId)) cursors[chatId] = { ...durable.cursor, nodeId: durable.nodeId };
+        const chatIds = raw.slice(0, MAX_BACKGROUND_CURSORS).filter((id): id is string => typeof id === "string" && !!id);
+        for (const [chatId, durable] of durableBackgroundCursors(chatIds, backgroundUserId ?? null)) {
+            if (durable?.cursor) cursors[chatId] = { ...durable.cursor, nodeId: durable.nodeId };
         }
         res.json({ cursors });
     });
@@ -1853,14 +1922,11 @@ export function setupMichiRoutes(chatManager: ChatManager) {
         const cursors: Record<string, BackgroundCursor> = {};
         const durableCursors: Record<string, BackgroundCursor> = {};
         const nodeIds = new Map<string, string>();
-        for (const [chatId, cursor] of Object.entries(requestedCursors)) {
-            // One feed for every chat, so a check-in's cursor is refused alone (w2-fix D13): its
-            // private turns are never replayed, and no gap frame names its node or turns.
-            if (checkinPurposeId(chatId)) continue;
-            const durable = durableBackgroundCursor(chatId, backgroundUserId ?? null);
+        // One feed for every chat, so a check-in's cursor is refused alone (w2-fix D13): its
+        // private turns are never replayed, and no gap frame names its node or turns.
+        for (const [chatId, durable] of durableBackgroundCursors(Object.keys(requestedCursors), backgroundUserId ?? null)) {
             if (process.env.MICHI_CLOUD === "1" && !durable) continue;
-            if (durable && checkinPurposeId(durable.nodeId)) continue;
-            cursors[chatId] = cursor;
+            cursors[chatId] = requestedCursors[chatId];
             if (!durable) continue;
             nodeIds.set(chatId, durable.nodeId);
             if (durable.cursor) durableCursors[chatId] = durable.cursor;
@@ -1917,6 +1983,11 @@ export function setupMichiRoutes(chatManager: ChatManager) {
                 ownerUserId: backgroundUserId,
                 send: (event) => { observer.write(encodeWorkspaceStructureChangedEvent(event)); },
             }));
+            // A command an agent left for this owner's windows (ui-commands/claim).
+            // The first frame, at once, says that this backend sends them.
+            const uiCommandWaiting = () => { observer.write(`event: ${UI_COMMAND_WAITING_EVENT}\ndata: {}\n\n`); };
+            observer.addCleanup(urlOpenRequests.subscribe(backgroundUserId ?? null, uiCommandWaiting));
+            uiCommandWaiting();
             // Server-decided notifications (services/attention): the owner's
             // active records first, then every new and resolved record.
             if (!observer.closed) {
@@ -2206,11 +2277,11 @@ export function setupMichiRoutes(chatManager: ChatManager) {
             const session = getSessionByIdentifier(req.params.chatId, req.user?.id ?? null);
             const row = getNode(nodeId);
             if (req.body?.defer === true && row) {
-                const pending = await queueChatModelChange(row, {
+                await queueChatModelChange(row, {
                     ...(typeof modelId === 'string' ? { modelId } : {}),
                     ...(req.body.reasoning !== undefined ? { reasoning: req.body.reasoning } : {}),
                 }, 'user', req.user?.id);
-                return res.json({ ok: true, currentModelId: pending.modelId, reasoning: pending.reasoning });
+                return res.json({ ok: true, ...chatModelSelectionResponse(getNode(nodeId)!) });
             }
             if (!session?.setModel || !row) {
                 return res.status(400).json({ error: "Active session does not support runtime model switching" });
@@ -2220,7 +2291,7 @@ export function setupMichiRoutes(chatManager: ChatManager) {
             }
             await setChatSessionModel(row, session, modelId);
             clearPendingChatModel(row);
-            res.json({ ok: true, currentModelId: modelId });
+            res.json({ ok: true, ...chatModelSelectionResponse(getNode(nodeId)!) });
         } catch (err) {
             res.status(500).json({ error: (err as Error).message });
         } finally {

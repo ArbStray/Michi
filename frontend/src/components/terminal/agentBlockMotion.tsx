@@ -1,3 +1,4 @@
+import { PaneReadingContext } from './PaneReadingContext';
 import React, { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AnimatePresence, MotionGlobalConfig, PresenceContext, motion, useIsPresent, usePresenceData, useReducedMotionConfig, type TargetAndTransition, type Transition } from 'motion/react';
 import { DUR, EASE, LINE_MOTION, SPRING, cssBezier } from '../../motion/tokens';
@@ -331,13 +332,13 @@ export function GlyphSlot({ size, gap, children }: { size: number; gap: number; 
   );
 }
 
-// The new label starts as the old one leaves, which takes 80ms, its opacity
-// linear: waiting 30ms for an eased 120ms exit left the slot at a sixth of
-// its ink for the frames between.
+// A replacement label may paint a frame later than the old label starts
+// leaving. Keep its outgoing opacity for 120ms so the slot stays readable
+// while the new label begins; its positional exit still takes 80ms.
 const LABEL_FROM = { opacity: 0, y: 4 } as const;
 const LABEL_FADE_OUT: TargetAndTransition = { opacity: 0, transition: { duration: DUR.dismiss, ease: 'linear' } };
 const LABEL_IN: TargetAndTransition = { opacity: 1, y: 0, transition: { duration: DUR.enter, ease: EASE.out } };
-const LABEL_OUT: TargetAndTransition = { opacity: 0, y: -4, transition: { default: { duration: DUR.dismiss, ease: EASE.out }, opacity: LABEL_FADE_OUT.transition } };
+const LABEL_OUT: TargetAndTransition = { opacity: 0, y: -4, transition: { default: { duration: DUR.dismiss, ease: EASE.out }, opacity: { duration: DUR.brief, ease: 'linear' } } };
 
 const STATUS_IN: TargetAndTransition = { opacity: 1, transition: { duration: DUR.brief, ease: EASE.out } };
 
@@ -665,11 +666,22 @@ export interface LineDrawer {
  * composited, so a toggle mid-way reverses from where things are). Under
  * reduced motion an open and a close are both instant. Opening
  * scrolls the body into view (revealOpened); closing scrolls nothing back.
+ * With a `foldKey` the pane remembers it open; `startOpen` opens it as it
+ * first shows.
  */
-export function useLineDrawer(): LineDrawer {
+export function useLineDrawer(foldKey?: string, startOpen?: () => boolean): LineDrawer {
+  const openFolds = useContext(PaneReadingContext)?.openFolds;
   const reduce = !!useReducedMotionConfig();
   /** `quiet`: find opened it (reveal), and find scrolls to its match. */
-  const [state, setState] = useState<{ open: boolean; ghostTop: number | null; quiet?: boolean }>({ open: false, ghostTop: null });
+  const [state, setState] = useState<{ open: boolean; ghostTop: number | null; quiet?: boolean }>(() => ({
+    open: (!!foldKey && !!openFolds?.has(foldKey)) || !!startOpen?.(),
+    ghostTop: null,
+  }));
+  useEffect(() => {
+    if (!foldKey || !openFolds) return;
+    if (state.open) openFolds.add(foldKey);
+    else openFolds.delete(foldKey);
+  }, [foldKey, openFolds, state.open]);
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const snapRef = useRef<DrawerSnapshot | null>(null);
   const animsRef = useRef<Animation[]>([]);

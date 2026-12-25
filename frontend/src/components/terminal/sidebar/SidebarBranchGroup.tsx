@@ -4,7 +4,7 @@ import { useStructuralSelector } from '../../../state/chatStore';
 import { useWaitingOnYouNodeIds } from '../../../state/attention/waitingNodes';
 import { orderSidebarChildren, sidebarChildPreview } from '../../../state/sidebarBranches';
 import { navPageEvent } from '../../../state/appEvents';
-import { branchBlockGap, DESKTOP_BRANCH_INDENT, SIDEBAR_ROW_GEOM, spinePadding } from '../sidebarRowStyle';
+import { branchBlockGap, sidebarRowGeom, spinePadding } from '../sidebarRowStyle';
 import type { ChatNodeState } from '../../../state/chatTypes';
 import type { TreeNode } from '../../../state/tree';
 
@@ -36,7 +36,7 @@ export function SidebarBranchGroup({
     if (ordered.slice(visible.length).some(containsFocus)) setShowAll(true);
   }, [focusedNodeId, phoneDrawer, showAll, ordered, visible.length]);
   const hidden = ordered.length - visible.length;
-  const geom = SIDEBAR_ROW_GEOM;
+  const geom = sidebarRowGeom(!!phoneDrawer);
   return (
     <div className={phoneDrawer ? undefined : 'sb-branch-group'} style={{ marginTop: branchBlockGap(geom) }}>
       {visible.map((child) => (
@@ -44,7 +44,7 @@ export function SidebarBranchGroup({
           expanded={rowProps.isExpanded(child.nodeId)} openState={getOpenState(child.nodeId)} />
       ))}
       {hidden > 0 && (
-        <div className="sb-branch-more" style={{ paddingLeft: spinePadding(geom, geom.titleX + (rowProps.baseIndent ?? 0) + DESKTOP_BRANCH_INDENT) }}>
+        <div className="sb-branch-more" style={{ paddingLeft: spinePadding(geom, geom.titleX + (rowProps.baseIndent ?? 0) + geom.branchStep) }}>
           <button type="button" aria-expanded={false} onClick={() => setShowAll(true)}>Show {hidden} more</button>
           <span aria-hidden>·</span>
           <button type="button" onClick={() => {

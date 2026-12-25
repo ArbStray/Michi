@@ -32,8 +32,6 @@
   color: var(--term-muted);
   font-size: var(--fs-xs);
   font-weight: 500;
-  letter-spacing: var(--ls-caps-wide);
-  text-transform: uppercase;
 }
 .michi-doc-caption--accent { color: var(--term-accent-text); }
 /* A small label in a block's content (the words above a figure, a column of pros or cons) is set
@@ -440,7 +438,7 @@ a.michi-doc-link-card:active { background: color-mix(in srgb, var(--term-alt) 70
 .michi-doc-pa__today { position: absolute; top: -4px; bottom: -4px; width: 1px; background: var(--term-fg); opacity: 0.5; }
 .michi-doc-pa__nums { color: var(--term-muted); font-family: var(--font-mono); font-size: var(--fs-md); text-align: right; white-space: nowrap; }
 .michi-doc-pa__row[data-over='true'] .michi-doc-pa__nums { color: var(--term-waiting-text); }
-/* The axis is labelled at the smallest text size (12px): a scale's own ticks, read beside the bars, not words on their own. */
+/* The axis is labelled at the smallest text size (--fs-sm): a scale's own ticks, read beside the bars, not words on their own. */
 .michi-doc-pa__axis { position: relative; height: 16px; color: var(--term-fg); font-family: var(--font-mono); font-size: var(--fs-sm); }
 .michi-doc-pa__axis span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
 
@@ -1066,7 +1064,7 @@ a.michi-doc-link-card:active { background: color-mix(in srgb, var(--term-alt) 70
 /* While blocks are selected every block shows its box, so more can be picked. */
 .michi-doc-blocks[data-selecting] > .michi-doc-block > .michi-doc-block__margin { opacity: 1; pointer-events: auto; }
 .michi-doc-blocks[data-selecting] > .michi-doc-block > .michi-doc-block__margin > :not(.michi-doc-block__check) { opacity: 0; }
-.michi-doc-blocks[data-selecting] > .michi-doc-block:hover > .michi-doc-block__margin > * { opacity: 1; }
+.michi-doc-blocks[data-selecting] > .michi-doc-block:hover > .michi-doc-block__margin > :is(.michi-doc-block__check, .michi-doc-block__add, .michi-doc-block__handle) { opacity: 1; }
 
 .michi-doc-toolbar__sep { width: 1px; height: 14px; margin: 0 2px; background: var(--term-line); }
 /* Over a block inside a container only the nearer toolbar shows: the
@@ -1088,7 +1086,8 @@ a.michi-doc-link-card:active { background: color-mix(in srgb, var(--term-alt) 70
   background: var(--term-surface);
   color: var(--term-mauve);
   font-size: var(--fs-2xs);
-  line-height: 14px;
+  /* Its text and 2px: 15px on the desktop, 14px on a phone (--fs-2xs is 12px there). */
+  line-height: calc(var(--fs-2xs) + 2px);
   white-space: nowrap;
   transition: opacity var(--t-quick) var(--t-ease);
 }
@@ -1220,7 +1219,7 @@ a.michi-doc-link-card:active { background: color-mix(in srgb, var(--term-alt) 70
 .michi-doc-menu__title { display: flex; align-items: baseline; gap: 6px; }
 .michi-doc-menu__count { margin-left: auto; color: var(--term-muted); font-size: var(--fs-sm); }
 .michi-doc-menu__sub { color: var(--term-muted); font-size: var(--fs-xs); }
-.michi-doc-menu__caption { letter-spacing: var(--ls-caps-wide); text-transform: uppercase; font-size: var(--fs-xs); }
+.michi-doc-menu__caption { font-size: var(--fs-xs); font-weight: 500; }
 .michi-doc-menu__keys {
   padding: 0 4px;
   border: 1px solid var(--term-line);

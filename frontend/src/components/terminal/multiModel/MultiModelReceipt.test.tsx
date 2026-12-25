@@ -98,6 +98,8 @@ describe('MultiModelReceipt', () => {
 
     it.each([
       ['the script plan', tool({ output: mcp(scriptAnswer) })],
+      ['an already started Compare', tool({ output: mcp({ ...scriptAnswer, status: 'started', engine: 'workflow' }) })],
+      ['an already started Compare through Crew', tool({ title: 'michi_call_tool', inputJson: JSON.stringify({ tool: 'propose_multi_model_plan', arguments: {} }), output: mcp({ ...scriptAnswer, status: 'started', engine: 'workflow' }) })],
       ['the script plan, through Crew', tool({ title: 'michi_call_tool', inputJson: JSON.stringify({ tool: 'propose_multi_model_plan', arguments: {} }), output: mcp(scriptAnswer) })],
       ['a multi-model proposal', tool({ output: mcp({ ...result, runId: COMPARE_RUN_ID }) })],
     ])('shows the compare skin for a run whose plan\'s card is compare, whichever answer named it: %s', (_name, call) => {

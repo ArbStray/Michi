@@ -11,13 +11,13 @@ import type { MemoryInjector } from './memoryInjection';
 import type { InstructionsInjector } from './instructionsInjection';
 import type { DelegationInjector } from './delegationInjection';
 import type {
-  BackgroundSubscriber, CancelRequest, DurableTurnIdentity, HubSubscriber, SidecarTitleGenerator, TurnFinalizedEvent, TurnPersistence,
+  BackgroundSubscriber, CancelRequest, DurableTurnIdentity, HubSubscriber, PrepareModelTurn, SidecarTitleGenerator, TurnFinalizedEvent, TurnPersistence,
 } from './chatHubTypes';
 import type { TurnLog } from './chatTurnLog';
 
 export interface ChatHubCore {
   readonly botServices?: import('../services/bots').BotServices;
-  prepareModelTurn?: import('./chatHubTypes').PrepareModelTurn;
+  prepareModelTurn?: PrepareModelTurn;
   readonly turns: Map<string, TurnLog>;
   readonly retainedTurns: Map<string, TurnLog[]>;
   readonly subscribers: Map<string, Set<HubSubscriber>>;

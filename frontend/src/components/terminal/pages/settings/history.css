@@ -274,7 +274,7 @@ label.settings-history__lead:has(.settings-history__check:disabled) { cursor: no
 .settings-history__transcript { padding-block: 4px; }
 .settings-history__message { padding: 12px 0; }
 .settings-history__message + .settings-history__message { border-top: 1px solid var(--term-line); }
-.settings-history__message h4 { margin: 0 0 4px; color: var(--term-muted); font-size: var(--fs-sm); font-weight: 500; letter-spacing: var(--ls-caps); text-transform: uppercase; }
+.settings-history__message h4 { margin: 0 0 4px; color: var(--term-muted); font-size: var(--fs-sm); font-weight: 500; }
 .settings-history__message p {
   display: -webkit-box;
   max-width: 72ch;

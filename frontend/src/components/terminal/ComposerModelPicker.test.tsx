@@ -1,556 +1,393 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ComposerModelPicker, type ComposerModelPickerProps } from './ComposerModelPicker';
-import { backTarget, hasBackLayer, registerBackLayer } from '../../lib/backStack';
+import { emptyModelPickerPreferences, modelPickerKey, type ModelPickerPreferences } from 'michi-shared';
+import { ComposerModelPicker, resetPickerMemoryForTests, type ComposerModelPickerProps } from './ComposerModelPicker';
+import { fetchModelPickerData, saveModelPickerPreferences } from '../../services/api/modelPicker';
+import type { PickerGroup } from './useModelPickerCatalogs';
 
-const baseProps: ComposerModelPickerProps = {
+vi.mock('../../services/api/modelPicker', () => ({ fetchModelPickerData: vi.fn(), saveModelPickerPreferences: vi.fn() }));
+const more = vi.hoisted(() => ({ groups: [] as PickerGroup[] }));
+vi.mock('./useModelPickerCatalogs', () => ({ useModelPickerCatalogs: (p: ComposerModelPickerProps) => ({
+  scope: { base: '/api', key: 'local' }, ownerScope: 'local', groups: [{ id: 'codex', runtime: p.resolvedBinding.runtime,
+    provider: p.resolvedBinding.provider, label: 'Codex', models: p.providerModels,
+    capabilities: p.catalogCapabilities ?? p.agentStatus?.capabilities ?? null,
+    providerInfo: p.providers?.[0], loading: p.modelsLoading, error: p.modelsError, waiting: p.modelsWaiting, retry: p.onRetryModels }, ...more.groups],
+}) }));
+const caps = { modes: true, permissions: true, models: true, providerModels: false, reasoning: true,
+  supportedReasoningLevels: ['low', 'medium', 'high', 'xhigh'] as const,
+  apiKeys: false, nativeResume: false, warmSessions: true, saveContext: true, spawnBranches: true };
+const props = (): ComposerModelPickerProps => ({
   anchor: { x: 100, y: 650, anchorBottom: 610 },
-  agentStatus: {
-    runtime: 'codex', label: 'Codex', model: 'fast', reasoning: 'medium', hasRequiredKey: true,
-    availableRuntimes: [{ id: 'codex', label: 'Codex', available: true }, { id: 'claude', label: 'Claude', available: true }, { id: 'kiro', label: 'Kiro', available: false }],
-    capabilities: { modes: true, permissions: true, models: true, providerModels: false, reasoning: true,
-      supportedReasoningLevels: ['low', 'medium', 'high', 'xhigh'], apiKeys: false, nativeResume: false, warmSessions: true, saveContext: true, spawnBranches: true },
-  },
+  agentStatus: { runtime: 'codex', label: 'Codex', model: 'fast', reasoning: 'medium', hasRequiredKey: true,
+    availableRuntimes: [{ id: 'codex', label: 'Codex', available: true }], capabilities: { ...caps, supportedReasoningLevels: [...caps.supportedReasoningLevels] } },
   resolvedBinding: { runtime: 'codex', model: 'fast', reasoning: 'medium', provider: undefined, source: 'global' },
-  catalogCapabilities: null,
-  providerModels: [{ id: 'fast', label: 'Fast' }, { id: 'deep', label: 'Deep', description: 'Reasoning model' }],
-  modelsLoading: false, modelsError: null,
-  onSwitchRuntime: vi.fn(), onSaveModel: vi.fn(), onSaveReasoning: vi.fn(), onRetryModels: vi.fn(), onClose: vi.fn(),
-};
-
-// jsdom has no PointerEvent, so fireEvent would drop pointerType.
+  catalogCapabilities: null, providerModels: [{ id: 'fast', label: 'Fast' }, { id: 'deep', label: 'Deep' }],
+  modelsLoading: false, modelsError: null, onSwitchRuntime: vi.fn(), onSaveModel: vi.fn(),
+  onSaveReasoning: vi.fn(), onRetryModels: vi.fn(), onClose: vi.fn(),
+});
+const model = (name: string) => screen.getAllByRole('menuitemradio', { name }).at(-1)!;
+const search = () => screen.getByRole('searchbox', { name: 'Search models' });
+/** The rail tab whose models are shown. */
+const lit = () => screen.queryAllByRole('button', { pressed: true }).find(b => b.classList.contains('composer-picker-rail-button'))?.getAttribute('aria-label');
+const id = (model: string) => ({ runtime: 'codex', model });
 class TestPointerEvent extends MouseEvent {
   pointerType: string;
-  constructor(type: string, init: PointerEventInit = {}) {
-    super(type, init);
-    this.pointerType = init.pointerType ?? '';
-  }
+  constructor(type: string, init: PointerEventInit = {}) { super(type, init); this.pointerType = init.pointerType ?? ''; }
 }
-
-describe('ComposerModelPicker', () => {
-  it('marks only models known to reject images, and still lets them be selected', async () => {
-    const save = vi.fn();
-    render(<ComposerModelPicker {...baseProps} onSaveModel={save} providerModels={[
-      { id: 'fast', label: 'Fast' },
-      { id: 'deep', label: 'Deep', imageInput: false },
-      { id: 'unknown', label: 'Unknown' },
-    ]} />);
-    fireEvent.click(screen.getByRole('button', { name: /Select model:/ }));
-    expect(screen.getAllByText('No images')).toHaveLength(1);
-    const row = screen.getByRole('menuitemradio', { name: 'Deep No images' });
-    fireEvent.click(row);
-    await waitFor(() => expect(save).toHaveBeenCalledWith('deep'));
+let preferences: ModelPickerPreferences;
+beforeEach(() => {
+  resetPickerMemoryForTests();
+  more.groups = [];
+  preferences = emptyModelPickerPreferences();
+  vi.stubGlobal('innerWidth', 1024);
+  vi.stubGlobal('PointerEvent', TestPointerEvent);
+  vi.mocked(fetchModelPickerData).mockImplementation(async () => ({ preferences, usage: [] }));
+  vi.mocked(saveModelPickerPreferences).mockImplementation(async (_base, patch) => {
+    preferences = { ...preferences, ...patch, efforts: patch.effort
+      ? { ...preferences.efforts, [modelPickerKey(patch.effort.model)]: patch.effort.level } : preferences.efforts };
+    return preferences;
   });
+});
+afterEach(() => { vi.clearAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
-  beforeEach(() => {
-    vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({ matches: true }));
+describe('ComposerModelPicker commit rules', () => {
+  it('selects a row immediately and keeps the menu until an effort is chosen', async () => {
+    const p = props(); render(<ComposerModelPicker {...p} />);
+    fireEvent.click(model('Deep'));
+    await waitFor(() => expect(p.onSaveModel).toHaveBeenCalledExactlyOnceWith('deep'));
+    expect(p.onClose).not.toHaveBeenCalled();
+    expect(model('Deep').getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'High' }));
+    await waitFor(() => expect(p.onClose).toHaveBeenCalledOnce());
+    expect(p.onSaveModel).toHaveBeenCalledTimes(1);
+    expect(p.onSaveReasoning).toHaveBeenLastCalledWith('high');
   });
-  afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
-
-  it('blinks once before selecting, while Back cancels a pending selection immediately', () => {
-    vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({ matches: false }));
-    vi.useFakeTimers();
-    const onSaveModel = vi.fn();
-    render(<ComposerModelPicker {...baseProps} onSaveModel={onSaveModel} />);
-    fireEvent.click(screen.getByRole('button', { name: /Select model:/ }));
-    const deep = screen.getByRole('menuitemradio', { name: /Deep/ });
-    fireEvent.click(deep);
-    fireEvent.click(deep);
-    expect(deep.classList.contains('ui-menu-blink')).toBe(true);
-    expect(onSaveModel).not.toHaveBeenCalled();
-    act(() => { vi.advanceTimersByTime(159); });
-    expect(onSaveModel).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Back to model settings' }));
-    act(() => { vi.advanceTimersByTime(200); });
-    expect(onSaveModel).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: /Select model:/ }));
-    fireEvent.click(screen.getByRole('menuitemradio', { name: /Deep/ }));
-    act(() => { vi.advanceTimersByTime(160); });
-    expect(onSaveModel).toHaveBeenCalledExactlyOnceWith('deep');
-    expect(screen.getByRole('slider')).toBeTruthy();
+  it('picking the chat\'s own model over a queued change keeps its running effort (05A)', async () => {
+    const p = { ...props(), resolvedBinding: { runtime: 'codex', model: 'deep', reasoning: 'high', provider: undefined, source: 'node' } as const,
+      savedBinding: { runtime: 'codex', model: 'fast', reasoning: 'medium', provider: undefined, source: 'node' } as const };
+    render(<ComposerModelPicker {...p} />);
+    fireEvent.click(model('Fast'));
+    await waitFor(() => expect(p.onSaveModel).toHaveBeenCalledExactlyOnceWith('fast'));
+    await waitFor(() => expect(saveModelPickerPreferences).toHaveBeenCalled());
+    expect(p.onSaveReasoning).not.toHaveBeenCalled();
+    expect(screen.getByRole('menuitemradio', { name: 'Medium' }).getAttribute('aria-checked')).toBe('true');
   });
-
-  it('hides effort for an unset binding whose default model has none', () => {
-    const onSaveReasoning = vi.fn();
-    render(<ComposerModelPicker {...baseProps} onSaveReasoning={onSaveReasoning} resolvedBinding={{ ...baseProps.resolvedBinding, model: undefined }}
-      providerModels={[{ id: 'auto', label: 'auto', supportsReasoning: false, supportedReasoningLevels: [] }, { id: 'deep' }]} />);
-    expect(screen.queryByRole('slider')).toBeNull();
-    expect(screen.queryByText('Thinking effort')).toBeNull();
-    expect(onSaveReasoning).not.toHaveBeenCalled();
+  it('picking the model a default resolves to saves its name; an effort alone does not', async () => {
+    const p = props(); p.resolvedBinding = { ...p.resolvedBinding, model: undefined };
+    render(<ComposerModelPicker {...p} />);
+    expect(model('Fast').getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'High' }));
+    await waitFor(() => expect(p.onSaveReasoning).toHaveBeenCalledExactlyOnceWith('high'));
+    expect(p.onSaveModel).not.toHaveBeenCalled();
+    fireEvent.click(model('Fast'));
+    await waitFor(() => expect(p.onSaveModel).toHaveBeenCalledExactlyOnceWith('fast'));
   });
-
-  it("steps the phone's Back like Escape: a list back to the summary, then closed, never the page under it", () => {
-    const page = vi.fn();
-    const removePage = registerBackLayer(() => ({ level: 'page', back: page }));
-    const onClose = vi.fn();
+  it('plain Enter applies the highlighted model; arrows then Enter applies effort and closes', async () => {
+    const p = props(); render(<ComposerModelPicker {...p} />);
+    fireEvent.keyDown(search(), { key: 'ArrowDown' });
+    fireEvent.keyDown(search(), { key: 'Enter' });
+    await waitFor(() => expect(p.onSaveModel).toHaveBeenCalledWith('deep'));
+    expect(p.onClose).not.toHaveBeenCalled();
+    fireEvent.keyDown(search(), { key: 'ArrowRight' });
+    fireEvent.keyDown(search(), { key: 'Enter' });
+    await waitFor(() => expect(p.onClose).toHaveBeenCalledOnce());
+    expect(p.onSaveReasoning).toHaveBeenLastCalledWith('high');
+  });
+  it('maps Max to Extra high when a new model has fewer levels, and remembers a later choice', async () => {
+    const p = props(); p.resolvedBinding.reasoning = 'max';
+    p.providerModels = [{ id: 'fast', label: 'Fast', supportedReasoningLevels: ['low', 'high', 'max'] },
+      { id: 'deep', label: 'Deep', supportedReasoningLevels: ['low', 'medium', 'xhigh'] }];
+    render(<ComposerModelPicker {...p} />);
+    fireEvent.click(model('Deep'));
+    await waitFor(() => expect(p.onSaveReasoning).toHaveBeenCalledWith('xhigh'));
+    expect(screen.getByRole('menuitemradio', { name: 'Extra high' }).getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(model('Fast'));
+    await waitFor(() => expect(p.onSaveModel).toHaveBeenLastCalledWith('fast'));
+    fireEvent.click(model('Deep'));
+    await waitFor(() => expect(p.onSaveReasoning).toHaveBeenLastCalledWith('xhigh'));
+  });
+  it('keeps a failed selection open and reports the failure', async () => {
+    const p = props(); vi.mocked(p.onSaveModel).mockRejectedValueOnce(new Error('Refused'));
+    render(<ComposerModelPicker {...p} />); fireEvent.click(model('Deep'));
+    expect((await screen.findByRole('alert')).textContent).toContain('Refused');
+    expect(p.onClose).not.toHaveBeenCalled();
+    expect(model('Fast').getAttribute('aria-checked')).toBe('true');
+  });
+  it('serializes a rapid model selection and effort commit', async () => {
+    let release!: () => void;
+    const p = props(); vi.mocked(p.onSaveModel).mockImplementationOnce(() => new Promise<void>(resolve => { release = resolve; }));
+    render(<ComposerModelPicker {...p} />); fireEvent.click(model('Deep'));
+    await waitFor(() => expect(p.onSaveModel).toHaveBeenCalledOnce());
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'High' }));
+    expect(p.onClose).not.toHaveBeenCalled();
+    await act(async () => release());
+    await waitFor(() => expect(p.onClose).toHaveBeenCalledOnce());
+    expect(p.onSaveModel).toHaveBeenCalledTimes(1);
+    expect(p.onSaveReasoning).toHaveBeenLastCalledWith('high');
+  });
+  it('Esc and outside dismiss and restore the composer', async () => {
+    const composer = document.createElement('div'); composer.className = 'terminal-composer';
+    const field = document.createElement('textarea'), trigger = document.createElement('button');
+    composer.append(field, trigger); document.body.append(composer);
     try {
-      const view = render(<ComposerModelPicker {...baseProps} onClose={onClose} />);
-      fireEvent.click(screen.getByRole('button', { name: /Select model:/ }));
-      expect(screen.getByRole('menu', { name: 'Models' })).toBeTruthy();
-      act(() => { backTarget()?.back(); });
-      expect(screen.queryByRole('menu', { name: 'Models' })).toBeNull();
-      expect(onClose).not.toHaveBeenCalled();
-      act(() => { backTarget()?.back(); });
-      expect(onClose).toHaveBeenCalledTimes(1);
-      expect(page).not.toHaveBeenCalled();
-      view.unmount();
-    } finally {
-      removePage();
-    }
-    // With no page to go back to, the open picker still holds the system Back.
-    const view = render(<ComposerModelPicker {...baseProps} />);
-    expect(hasBackLayer()).toBe(true);
-    view.unmount();
-    expect(hasBackLayer()).toBe(false);
+      const p = props(); p.anchor.trigger = trigger;
+      const view = render(<ComposerModelPicker {...p} />);
+      fireEvent.keyDown(window, { key: 'Escape' }); expect(p.onClose).toHaveBeenCalledOnce(); expect(document.activeElement).toBe(field);
+      view.unmount(); vi.mocked(p.onClose).mockClear();
+      render(<ComposerModelPicker {...p} />); fireEvent.pointerDown(document.body);
+      expect(p.onClose).toHaveBeenCalledOnce(); expect(document.activeElement).toBe(field);
+    } finally { composer.remove(); }
   });
-
-  it('supports nested Escape and restores focus to the trigger', () => {
-    const trigger = document.createElement('button');
-    document.body.append(trigger);
-    const onClose = vi.fn();
-    const view = render(<ComposerModelPicker {...baseProps} anchor={{ ...baseProps.anchor, trigger }} onClose={onClose} />);
-    fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown' });
-    fireEvent.keyDown(document.activeElement!, { key: 'ArrowRight' });
-    expect(screen.getByRole('menu', { name: 'Models' })).toBeTruthy();
-    fireEvent.keyDown(window, { key: 'Escape' });
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Select model: Fast' }));
-    expect(onClose).not.toHaveBeenCalled();
-    fireEvent.keyDown(window, { key: 'Escape' });
-    expect(onClose).toHaveBeenCalledTimes(1);
-    expect(document.activeElement).toBe(trigger);
-    view.unmount();
-    trigger.remove();
-  });
-
-  it('hides unavailable runtimes and navigates the remaining choices with arrows', () => {
-    render(<ComposerModelPicker {...baseProps} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Select runtime: Codex' }));
-    expect(screen.queryByRole('menuitemradio', { name: /Kiro/ })).toBeNull();
-    fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown' });
-    expect(document.activeElement).toBe(screen.getByRole('menuitemradio', { name: 'Claude' }));
-    fireEvent.keyDown(document.activeElement!, { key: 'End' });
-    expect(document.activeElement).toBe(screen.getByRole('menuitemradio', { name: 'Codex' }));
-    fireEvent.keyDown(document.activeElement!, { key: 'ArrowLeft' });
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Select runtime: Codex' }));
-  });
-
-  it('keeps the menu mounted across runtime changes without inheriting old capabilities', () => {
-    const view = render(<ComposerModelPicker {...baseProps} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Select runtime: Codex' }));
-    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Claude' }));
-    view.rerender(<ComposerModelPicker {...baseProps} modelsLoading providerModels={[]}
-      resolvedBinding={{ runtime: 'claude', provider: undefined, model: undefined, reasoning: undefined, source: 'pending' }} />);
-    expect(screen.getByRole('button', { name: 'Select runtime: Claude' })).toBeTruthy();
-    expect(screen.queryByRole('slider')).toBeNull();
-    expect(screen.getByText('Loading models…')).toBeTruthy();
-  });
-
-  it('waits for the runtime status instead of reporting no models, and its reload asks for the status', () => {
-    const onRetryModels = vi.fn();
-    render(<ComposerModelPicker {...baseProps} agentStatus={null} providerModels={[]} onRetryModels={onRetryModels}
-      resolvedBinding={{ runtime: 'kiro', provider: undefined, model: undefined, reasoning: undefined, source: 'global' }} />);
-    expect(screen.getByText('Loading runtime…')).toBeTruthy();
-    expect(screen.queryByText('No models available')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Reload runtime' }));
-    expect(onRetryModels).toHaveBeenCalledTimes(1);
-  });
-
-  it('searches only models by label, identifier and description with a visible empty state', () => {
-    render(<ComposerModelPicker {...baseProps} providerModels={Array.from({ length: 10 }, (_, index) => ({ id: `model-${index}`, label: `Model ${index}`, description: index === 5 ? 'Vision' : undefined }))} />);
-    fireEvent.click(screen.getByRole('button', { name: /Select model/ }));
-    const search = screen.getByRole('searchbox', { name: 'Search models' });
-    expect(document.activeElement).toBe(search);
-    fireEvent.change(search, { target: { value: 'vision' } });
-    expect(within(screen.getByRole('menu')).getAllByRole('menuitemradio')).toHaveLength(1);
-    fireEvent.keyDown(search, { key: 'ArrowDown' });
-    expect(document.activeElement).toBe(screen.getByRole('menuitemradio', { name: 'Model 5 Vision' }));
-    fireEvent.change(search, { target: { value: 'missing' } });
-    expect(screen.getByText('No matching models')).toBeTruthy();
-  });
-
-  it('leaves the search out on a phone, focusing the chosen model instead', () => {
-    const width = window.innerWidth;
-    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
-    try {
-      render(<ComposerModelPicker {...baseProps} resolvedBinding={{ ...baseProps.resolvedBinding, model: 'model-3' }}
-        providerModels={Array.from({ length: 10 }, (_, index) => ({ id: `model-${index}`, label: `Model ${index}` }))} />);
-      fireEvent.click(screen.getByRole('button', { name: /Select model/ }));
-      expect(screen.queryByRole('searchbox')).toBeNull();
-      expect(within(screen.getByRole('menu')).getAllByRole('menuitemradio')).toHaveLength(10);
-      expect(document.activeElement).toBe(screen.getByRole('menuitemradio', { name: 'Model 3' }));
-    } finally {
-      Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
-    }
-  });
-
-  it('commits only the final drag step and honors the advertised effort levels', () => {
-    const onSaveReasoning = vi.fn();
-    render(<ComposerModelPicker {...baseProps} onSaveReasoning={onSaveReasoning} />);
-    const slider = screen.getByRole('slider');
-    expect(slider.getAttribute('max')).toBe('3');
-    // The heading's dial sits where the slider does, and follows a drag before it saves.
-    const dial = () => Number(document.querySelector('.composer-picker-effort-title svg')?.getAttribute('data-effort'));
-    expect(dial()).toBeCloseTo(1 / 3);
-    fireEvent.pointerDown(slider);
-    fireEvent.change(slider, { target: { value: '2' } });
-    expect(dial()).toBeCloseTo(2 / 3);
-    fireEvent.change(slider, { target: { value: '3' } });
-    expect(dial()).toBe(1);
-    expect(onSaveReasoning).not.toHaveBeenCalled();
-    fireEvent.pointerUp(slider);
-    expect(onSaveReasoning).toHaveBeenCalledExactlyOnceWith('xhigh');
-  });
-
-  it('does not save a cancelled drag or reselecting the current value', () => {
-    const onSaveReasoning = vi.fn();
-    const onSaveModel = vi.fn();
-    render(<ComposerModelPicker {...baseProps} onSaveReasoning={onSaveReasoning} onSaveModel={onSaveModel} />);
-    const slider = screen.getByRole('slider');
-    fireEvent.pointerDown(slider);
-    fireEvent.change(slider, { target: { value: '3' } });
-    fireEvent.pointerCancel(slider);
-    expect(slider.getAttribute('aria-valuetext')).toBe('Medium');
-    expect(onSaveReasoning).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: /Select model/ }));
-    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Fast' }));
-    expect(onSaveModel).not.toHaveBeenCalled();
-  });
-
-  it('keeps a saved effort shown until the binding catches up, and reverts a failed save', async () => {
-    const onSaveReasoning = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('Refused'));
-    const view = render(<ComposerModelPicker {...baseProps} onSaveReasoning={onSaveReasoning} />);
-    const slider = screen.getByRole('slider');
-    fireEvent.change(slider, { target: { value: '3' } });
-    await act(async () => {});
-    // Saved, but the reloaded status has not arrived: no step back to Medium.
-    expect(slider.getAttribute('aria-valuetext')).toBe('Extra high');
-    view.rerender(<ComposerModelPicker {...baseProps} onSaveReasoning={onSaveReasoning} resolvedBinding={{ ...baseProps.resolvedBinding, reasoning: 'xhigh' }} />);
-    expect(slider.getAttribute('aria-valuetext')).toBe('Extra high');
-    fireEvent.change(slider, { target: { value: '0' } });
-    await act(async () => {});
-    expect(slider.getAttribute('aria-valuetext')).toBe('Extra high');
-    expect(document.querySelector('.composer-picker-effort-title svg')?.getAttribute('data-effort')).toBe('1');
-    expect(screen.getByRole('alert').textContent).toBe('Refused');
-  });
-
-  it('saves a newer effort after the one in flight, without a Saving row or a step back', async () => {
-    let finishFirst!: () => void;
-    const onSaveReasoning = vi.fn()
-      .mockReturnValueOnce(new Promise<void>((resolve) => { finishFirst = resolve; }))
-      .mockResolvedValueOnce(undefined);
-    const view = render(<ComposerModelPicker {...baseProps} onSaveReasoning={onSaveReasoning} />);
-    const slider = screen.getByRole('slider');
-    fireEvent.change(slider, { target: { value: '3' } });
-    expect(screen.queryByText('Saving…')).toBeNull();
-    expect((slider as HTMLInputElement).disabled).toBe(false);
-    fireEvent.change(slider, { target: { value: '0' } });
-    expect(onSaveReasoning).toHaveBeenCalledOnce();
-    expect(slider.getAttribute('aria-valuetext')).toBe('Low');
-    await act(async () => { finishFirst(); });
-    expect(onSaveReasoning).toHaveBeenLastCalledWith('low');
-    // The first pick's value arrives after both saves settled.
-    view.rerender(<ComposerModelPicker {...baseProps} onSaveReasoning={onSaveReasoning} resolvedBinding={{ ...baseProps.resolvedBinding, reasoning: 'xhigh' }} />);
-    expect(slider.getAttribute('aria-valuetext')).toBe('Low');
-    view.rerender(<ComposerModelPicker {...baseProps} onSaveReasoning={onSaveReasoning} resolvedBinding={{ ...baseProps.resolvedBinding, reasoning: 'low' }} />);
-    expect(slider.getAttribute('aria-valuetext')).toBe('Low');
-  });
-
-  it('exposes providers separately with key-configuration status', () => {
-    const onSaveProvider = vi.fn();
-    render(<ComposerModelPicker {...baseProps} catalogCapabilities={{ ...baseProps.agentStatus!.capabilities, providerModels: true }}
-      providers={[{ id: 'openrouter', label: 'OpenRouter', keyLabel: 'Key', envVars: [], defaultModel: 'auto', supportsReasoning: true, hasKey: false }]}
-      onSaveProvider={onSaveProvider} />);
-    fireEvent.click(screen.getByRole('button', { name: /Select provider/ }));
-    fireEvent.click(screen.getByRole('menuitemradio', { name: /OpenRouter No API key configured/ }));
-    expect(onSaveProvider).toHaveBeenCalledExactlyOnceWith('openrouter');
-  });
-
-  it('lists a provider with no chat models without letting it become the chat default', () => {
-    const onSaveProvider = vi.fn();
-    render(<ComposerModelPicker {...baseProps} onSaveProvider={onSaveProvider}
-      catalogCapabilities={{ ...baseProps.agentStatus!.capabilities, providerModels: true }}
-      providers={[{ id: 'classifiers', label: 'Classifiers', keyLabel: 'Key', envVars: [], defaultModel: '', supportsReasoning: false, hasChatModels: false }]} />);
-    fireEvent.click(screen.getByRole('button', { name: /Select provider/ }));
-    const row = screen.getByRole<HTMLButtonElement>('menuitemradio', { name: /Classifiers/ });
-    expect(row.disabled).toBe(true);
-    expect(row.textContent).toContain('No chat models');
-    fireEvent.click(row);
-    expect(onSaveProvider).not.toHaveBeenCalled();
-  });
-
-  it('filters a long provider catalog by display name and provider ID, including unconfigured providers', () => {
-    const providers = Array.from({ length: 9 }, (_, index) => ({
-      id: `vendor-${index}`, label: `Service ${index}`, keyLabel: 'Key', envVars: [],
-      defaultModel: 'model', supportsReasoning: true, hasKey: false,
-    }));
-    const onSaveProvider = vi.fn();
-    render(<ComposerModelPicker {...baseProps} providers={providers} onSaveProvider={onSaveProvider}
-      catalogCapabilities={{ ...baseProps.agentStatus!.capabilities, providerModels: true }} />);
-    fireEvent.click(screen.getByRole('button', { name: /Select provider/ }));
-    const search = screen.getByRole('searchbox', { name: 'Search providers' });
-    fireEvent.change(search, { target: { value: 'missing' } });
-    expect(screen.getByRole('status').textContent).toBe('No matching providers');
-    fireEvent.change(search, { target: { value: '' } });
-    expect(screen.getAllByRole('menuitemradio')).toHaveLength(providers.length);
-    fireEvent.change(search, { target: { value: 'SERVICE 5' } });
-    expect(screen.getAllByRole('menuitemradio')).toHaveLength(1);
-    fireEvent.change(search, { target: { value: 'vendor-8' } });
-    fireEvent.click(screen.getByRole('menuitemradio', { name: /Service 8/ }));
-    expect(onSaveProvider).toHaveBeenCalledExactlyOnceWith('vendor-8');
-  });
-
-  it("keeps a phone's keyboard up while picking, and lowers it for a tap elsewhere", () => {
-    vi.useFakeTimers();
-    vi.stubGlobal('innerWidth', 390);
-    vi.stubGlobal('PointerEvent', TestPointerEvent);
-    // Opened by a finger while the field has focus; the viewport reports no keyboard.
-    const composer = document.createElement('div');
-    composer.className = 'terminal-composer';
-    const field = document.createElement('textarea');
-    const send = document.createElement('button');
-    composer.append(field, send);
-    document.body.append(composer);
-    try {
-      field.focus();
-      fireEvent.pointerDown(send, { pointerType: 'touch' });
-      const onSaveModel = vi.fn();
-      render(<ComposerModelPicker {...baseProps} onSaveModel={onSaveModel} onClose={vi.fn()} />);
-      expect(document.activeElement).toBe(field);
-      const row = screen.getByRole('button', { name: /Select model:/ });
-      expect(fireEvent.mouseDown(row)).toBe(false);
-      fireEvent.click(row);
-      fireEvent.click(screen.getByRole('menuitemradio', { name: /Deep/ }));
-      act(() => { vi.advanceTimersByTime(160); });
-      expect(onSaveModel).toHaveBeenCalledExactlyOnceWith('deep');
-      expect(document.activeElement).toBe(field);
-      // The composer's own controls keep it; anywhere else lowers it.
-      fireEvent.pointerDown(send);
-      expect(document.activeElement).toBe(field);
-      fireEvent.pointerDown(document.body);
-      expect(document.activeElement).not.toBe(field);
-    } finally {
-      composer.remove();
-    }
-  });
-
-  it('dismisses for an outside pointer but leaves trigger toggling to the trigger', () => {
-    const trigger = document.createElement('button');
-    document.body.append(trigger);
-    const onClose = vi.fn();
-    const view = render(<ComposerModelPicker {...baseProps} anchor={{ ...baseProps.anchor, trigger }} onClose={onClose} />);
-    fireEvent.pointerDown(trigger);
-    expect(onClose).not.toHaveBeenCalled();
-    fireEvent.pointerDown(document.body);
-    expect(onClose).toHaveBeenCalledTimes(1);
-    view.unmount(); trigger.remove();
+  it('does not intercept IME confirmation', () => {
+    const p = props(); render(<ComposerModelPicker {...p} />);
+    fireEvent.keyDown(search(), { key: 'Enter', isComposing: true }); expect(p.onSaveModel).not.toHaveBeenCalled();
   });
 });
 
-describe('ComposerModelPicker placement', () => {
-  const layout = { content: 230, chrome: 30 };
-  const size = (element: HTMLElement) => element.classList.contains('composer-picker-content') ? layout.content
-    : element.classList.contains('composer-picker') ? layout.content + layout.chrome : 0;
-  const triggerAt = (top: number) => {
-    const trigger = document.createElement('button');
-    trigger.getBoundingClientRect = () => ({ top, bottom: top + 30, left: 200, right: 290, width: 90, height: 30, x: 200, y: top, toJSON: () => ({}) });
-    document.body.append(trigger);
-    triggers.push(trigger);
-    return trigger;
-  };
-  const triggers: HTMLElement[] = [];
-  const surfaceTop = () => parseFloat(screen.getByRole('dialog', { name: 'Model settings' }).style.top);
-
-  beforeEach(() => {
-    vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({ matches: true }));
-    vi.stubGlobal('innerHeight', 844);
-    vi.stubGlobal('innerWidth', 390);
-    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) { return size(this); });
-    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function (this: HTMLElement) { return size(this); });
-    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
-      const height = this instanceof HTMLElement ? size(this) : 0;
-      const top = this instanceof HTMLElement && this.classList.contains('composer-picker-content') ? layout.chrome : 0;
-      return { top, bottom: top + height, left: 0, right: 280, width: 280, height, x: 0, y: top, toJSON: () => ({}) };
-    });
+describe('favorites and list states', () => {
+  it('freezes shortcuts across pinning and rerenders, and Cmd+N applies the favorite and closes (mock 00)', async () => {
+    preferences.slots = [id('deep'), id('fast')];
+    vi.mocked(fetchModelPickerData).mockImplementation(async () => ({ preferences, usage: [{ ...id('fast'), count: 5 }, { ...id('deep'), count: 2 }] }));
+    const p = props(); const view = render(<ComposerModelPicker {...p} />);
+    await waitFor(() => expect(screen.getAllByText('⌘1')).toHaveLength(1));
+    expect(screen.getAllByText('⌘1')[0].closest('.composer-picker-model')?.textContent).toContain('Deep');
+    fireEvent.click(screen.getAllByRole('button', { name: 'Pin Fast' })[0]);
+    await waitFor(() => expect(preferences.pins).toEqual([id('fast')]));
+    view.rerender(<ComposerModelPicker {...p} />);
+    expect(screen.getAllByText('⌘1')[0].closest('.composer-picker-model')?.textContent).toContain('Deep');
+    fireEvent.keyDown(search(), { key: '1', metaKey: true });
+    await waitFor(() => expect(p.onSaveModel).toHaveBeenCalledWith('deep'));
+    await waitFor(() => expect(p.onClose).toHaveBeenCalled());
   });
-  afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); layout.content = 230; triggers.splice(0).forEach((trigger) => trigger.remove()); });
+  it('filters labels, IDs and descriptions; keeps an off-catalog current model checked', async () => {
+    const p = props(); p.resolvedBinding.model = 'legacy'; p.providerModels = [{ id: 'deep', label: 'Deep', description: 'Vision' }];
+    render(<ComposerModelPicker {...p} />);
+    expect(model('legacy').getAttribute('aria-checked')).toBe('true');
+    fireEvent.change(search(), { target: { value: 'vision' } }); expect(model('Deep')).toBeTruthy();
+    expect(screen.queryByRole('menuitemradio', { name: 'legacy' })).toBeNull();
+    fireEvent.change(search(), { target: { value: 'absent' } }); expect(screen.getByText('No matching models')).toBeTruthy();
+  });
+  it('shows per-group loading skeletons, retry and no-images state', () => {
+    const p = props(); p.modelsLoading = true; p.modelsError = 'Unavailable'; p.providerModels = [{ id: 'fast', label: 'Fast', imageInput: false }];
+    render(<ComposerModelPicker {...p} />);
+    expect(screen.getByText('Loading', { exact: true })).toBeTruthy();
+    expect(document.querySelectorAll('.composer-picker-skeletons > span')).toHaveLength(2);
+    expect(screen.getByLabelText('No images')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry Codex' })); expect(p.onRetryModels).toHaveBeenCalledOnce();
+  });
+  it('dims and disables the current provider after it loses its key', () => {
+    const p = props(); p.providers = [{ id: 'google', label: 'Google', hasKey: false, keyLabel: 'Key', envVars: [], defaultModel: 'fast', supportsReasoning: true }];
+    render(<ComposerModelPicker {...p} />);
+    expect(screen.getByText('No API key')).toBeTruthy(); expect((model('Deep') as HTMLButtonElement).disabled).toBe(true);
+  });
+  it('keeps the running dot on the old model after choosing the next model', async () => {
+    const p = props(); render(<ComposerModelPicker {...p} runningModel={id('fast')} />);
+    fireEvent.click(model('Deep')); await waitFor(() => expect(p.onSaveModel).toHaveBeenCalledWith('deep'));
+    expect(screen.getByLabelText('Replying with this model').closest('.composer-picker-model')?.textContent).toContain('Fast');
+    expect(model('Deep').getAttribute('aria-checked')).toBe('true');
+  });
+  it('updates effort on hover but gives a rightward pointer 200ms to enter the effort column', async () => {
+    render(<ComposerModelPicker {...props()} />); await act(async () => {}); vi.useFakeTimers();
+    const deep = model('Deep').closest('.composer-picker-model')!;
+    fireEvent.pointerMove(search(), { clientX: 5 }); fireEvent.pointerEnter(deep, { clientX: 100, pointerType: 'mouse' });
+    expect(document.querySelector('.composer-picker-effort-model')?.textContent).toContain('Fast');
+    fireEvent.pointerEnter(screen.getByLabelText('Thinking effort'));
+    act(() => { vi.advanceTimersByTime(250); });
+    expect(document.querySelector('.composer-picker-effort-model')?.textContent).toContain('Fast');
+    fireEvent.pointerEnter(deep, { clientX: 2, pointerType: 'mouse' });
+    expect(document.querySelector('.composer-picker-effort-model')?.textContent).toContain('Deep');
+  });
+});
 
-  it('opens below the trigger when the summary does not fit above but fits below', () => {
-    const trigger = triggerAt(270);
-    render(<ComposerModelPicker {...baseProps} anchor={{ ...baseProps.anchor, trigger }} />);
-    // 256 px above the trigger, 260 px wanted: below, 6 px under its bottom edge.
-    expect(surfaceTop()).toBe(306);
+describe('phone and extra controls', () => {
+  it('a phone gets the summary picker of before 2026-12-21, not the rail', () => {
+    vi.stubGlobal('innerWidth', 390); render(<ComposerModelPicker {...props()} />);
+    expect(screen.getByRole('button', { name: 'Select model: Fast' })).toBeTruthy();
+    expect(screen.getByRole('slider', { name: 'Thinking effort' })).toBeTruthy();
+    expect(screen.queryByRole('group', { name: 'Model groups' })).toBeNull();
+  });
+  it('only shows switches for runtime extras, retaining Ultracode unavailable status', async () => {
+    const p = props(); const view = render(<ComposerModelPicker {...p} />);
+    expect(document.querySelector('.composer-picker-extras')).toBeNull();
+    view.rerender(<ComposerModelPicker {...p} catalogCapabilities={{ ...p.agentStatus!.capabilities, ultracode: true }}
+      ultracode={{ enabled: true, available: false }} onSaveUltracode={vi.fn()} />);
+    const toggle = screen.getByRole('switch', { name: 'Ultracode' });
+    expect(toggle.getAttribute('data-unavailable')).toBe('true'); expect(toggle.getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(toggle); await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('false'));
+    expect(document.querySelector('.ui-switch')).toBeTruthy();
+  });
+  it('saves speed using the shared switch without closing', async () => {
+    const p = props(); const onSaveServiceTier = vi.fn(); p.providerModels = [{ id: 'fast', label: 'Fast', serviceTiers: [{ id: 'fast', name: 'Fast mode' }] }];
+    render(<ComposerModelPicker {...p} serviceTier={null} onSaveServiceTier={onSaveServiceTier} />);
+    fireEvent.click(screen.getByRole('switch', { name: 'Fast mode' }));
+    await waitFor(() => expect(onSaveServiceTier).toHaveBeenCalledWith('fast'));
+    expect(p.onClose).not.toHaveBeenCalled();
+  });
+});
+
+it('arrows run past the end of Favorites into the runtimes\' own tabs', async () => {
+  preferences.slots = [id('fast'), id('deep')];
+  vi.mocked(fetchModelPickerData).mockImplementation(async () => ({ preferences, usage: [id('fast'), id('deep')].map(m => ({ ...m, count: 1 })) }));
+  const p = props(); p.providerModels = [...p.providerModels, { id: 'third', label: 'Third' }];
+  render(<ComposerModelPicker {...p} />);
+  await waitFor(() => expect(lit()).toBe('Favorites'));
+  await screen.findByText('⌘2');
+  fireEvent.keyDown(search(), { key: 'ArrowDown' }); expect(lit()).toBe('Favorites');
+  fireEvent.keyDown(search(), { key: 'ArrowDown' }); expect(lit()).toBe('Codex');
+  fireEvent.keyDown(search(), { key: 'ArrowDown' }); fireEvent.keyDown(search(), { key: 'ArrowDown' });
+  fireEvent.keyDown(search(), { key: 'Enter' });
+  await waitFor(() => expect(p.onSaveModel).toHaveBeenCalledWith('third'));
+});
+
+it('search Enter selects the visible match and never an invisible previous highlight', async () => {
+  const p = props(); render(<ComposerModelPicker {...p} />);
+  fireEvent.change(search(), { target: { value: 'Deep' } }); fireEvent.keyDown(search(), { key: 'Enter' });
+  await waitFor(() => expect(p.onSaveModel).toHaveBeenCalledExactlyOnceWith('deep'));
+  fireEvent.change(search(), { target: { value: 'nothing matches' } }); fireEvent.keyDown(search(), { key: 'Enter' });
+  await act(async () => {}); expect(p.onSaveModel).toHaveBeenCalledTimes(1);
+});
+
+it('waits for stored pins before enabling pin writes', async () => {
+  let resolve!: (value: Awaited<ReturnType<typeof fetchModelPickerData>>) => void;
+  vi.mocked(fetchModelPickerData).mockReturnValueOnce(new Promise(done => { resolve = done; }));
+  render(<ComposerModelPicker {...props()} />);
+  const pin = screen.getByRole<HTMLButtonElement>('button', { name: 'Pin Deep' });
+  expect(pin.disabled).toBe(true);
+  await act(async () => resolve({ preferences: { ...emptyModelPickerPreferences(), pins: [id('fast')] }, usage: [] }));
+  fireEvent.click(screen.getByRole('button', { name: 'Codex' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Pin Deep' }));
+  await waitFor(() => expect(preferences.pins.map(m => m.model)).toEqual(['fast', 'deep']));
+});
+
+it('a model already saved remains checked if saving its effort then fails', async () => {
+  const p = props(); p.onSaveReasoning = vi.fn().mockRejectedValueOnce(new Error('Effort refused'));
+  const view = render(<ComposerModelPicker {...p} />);
+  p.onSaveModel = vi.fn(() => { p.resolvedBinding = { ...p.resolvedBinding, model: 'deep' }; view.rerender(<ComposerModelPicker {...p} />); });
+  view.rerender(<ComposerModelPicker {...p} />);
+  fireEvent.click(model('Deep'));
+  expect((await screen.findByRole('alert')).textContent).toBe('Effort refused');
+  expect(model('Deep').getAttribute('aria-checked')).toBe('true');
+  expect(p.onClose).not.toHaveBeenCalled();
+});
+
+it('lists a whole provider, with a current model its catalog no longer has', () => {
+  const p = props(); p.resolvedBinding = { ...p.resolvedBinding, runtime: 'pi', provider: 'openrouter', model: 'missing' };
+  p.providerModels = Array.from({ length: 8 }, (_, i) => ({ id: `model-${i}`, label: `Model ${i}` }));
+  render(<ComposerModelPicker {...p} />);
+  expect(screen.getByRole('menu', { name: 'Models' }).querySelectorAll('[role="menuitemradio"]')).toHaveLength(9);
+  expect(model('missing').getAttribute('aria-checked')).toBe('true');
+});
+
+it('draws a long provider in steps, and as far as the arrows go', () => {
+  const p = props(); p.providerModels = Array.from({ length: 300 }, (_, i) => ({ id: i ? `model-${i}` : 'fast', label: `Model ${i}` }));
+  render(<ComposerModelPicker {...p} />);
+  const drawn = () => screen.getByRole('menu', { name: 'Models' }).querySelectorAll('.composer-picker-model').length;
+  expect(drawn()).toBe(60);
+  fireEvent.keyDown(search(), { key: 'ArrowUp' });
+  expect(search().getAttribute('aria-activedescendant')).toBe(model('Model 299').id);
+  fireEvent.change(search(), { target: { value: 'model 1' } }); expect(drawn()).toBe(60);
+  fireEvent.scroll(screen.getByRole('menu', { name: 'Models' }), { target: { scrollTop: 1 } }); expect(drawn()).toBe(111);
+});
+
+it('typing keeps the first hit highlighted when a row lands under a resting pointer', () => {
+  render(<ComposerModelPicker {...props()} />);
+  const rowOf = (name: string) => model(name).closest('.composer-picker-model')!;
+  fireEvent.pointerMove(rowOf('Fast'), { clientX: 50, clientY: 90, pointerType: 'mouse' });
+  fireEvent.keyDown(search(), { key: 'a' }); fireEvent.change(search(), { target: { value: 'codex' } });
+  fireEvent.pointerEnter(rowOf('Deep'), { clientX: 50, clientY: 90, pointerType: 'mouse' });
+  expect(rowOf('Fast').hasAttribute('data-highlighted')).toBe(true);
+  fireEvent.pointerMove(rowOf('Deep'), { clientX: 50, clientY: 95, pointerType: 'mouse' });
+  fireEvent.pointerEnter(rowOf('Deep'), { clientX: 49, clientY: 96, pointerType: 'mouse' });
+  expect(rowOf('Deep').hasAttribute('data-highlighted')).toBe(true);
+});
+
+it('announces the highlighted model while keyboard focus stays in search', () => {
+  render(<ComposerModelPicker {...props()} />);
+  fireEvent.keyDown(search(), { key: 'ArrowDown' });
+  expect(document.activeElement).toBe(search());
+  expect(search().getAttribute('aria-activedescendant')).toBe(model('Deep').id);
+});
+
+describe('the rail', () => {
+  const claude = (over: Partial<PickerGroup> = {}): PickerGroup => ({ id: 'claude', runtime: 'claude', label: 'Claude', models: [{ id: 'opus', label: 'Opus 5.5' }],
+    capabilities: { ...caps, supportedReasoningLevels: ['low', 'max'] }, loading: false, error: null, waiting: false, retry: vi.fn(), ...over } as PickerGroup);
+
+  it('one click shows another runtime, and only its models', async () => {
+    more.groups = [claude()]; render(<ComposerModelPicker {...props()} />); await act(async () => {});
+    expect(lit()).toBe('Codex'); expect(screen.queryByRole('menuitemradio', { name: 'Opus 5.5' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Claude' }));
+    expect(lit()).toBe('Claude'); expect(model('Opus 5.5')).toBeTruthy(); expect(screen.queryByRole('menuitemradio', { name: 'Fast' })).toBeNull();
+    expect(document.querySelector('.composer-picker-effort-model')?.textContent).toBe('Opus 5.5');
   });
 
-  it('still opens above when the summary fits there', () => {
-    layout.content = 150;
-    const trigger = triggerAt(270);
-    render(<ComposerModelPicker {...baseProps} anchor={{ ...baseProps.anchor, trigger }} />);
-    expect(surfaceTop()).toBe(264 - 180);
+  it('opens on Favorites when the model in use is one, at once from the second opening on', async () => {
+    preferences.pins = [id('fast')];
+    const first = render(<ComposerModelPicker {...props()} />);
+    expect(lit()).toBe('Codex');
+    await waitFor(() => expect(lit()).toBe('Favorites'));
+    first.unmount();
+    vi.mocked(fetchModelPickerData).mockReturnValue(new Promise(() => {}));
+    render(<ComposerModelPicker {...props()} />);
+    expect(lit()).toBe('Favorites'); expect(model('Fast').getAttribute('aria-checked')).toBe('true');
   });
 
-  it('opens below a composer at the top of the page even when the summary fits above', () => {
-    layout.content = 150;
-    const trigger = triggerAt(270);
-    render(<ComposerModelPicker {...baseProps} anchor={{ ...baseProps.anchor, trigger, preferBelow: true }} />);
-    expect(surfaceTop()).toBe(306);
+  it('reopens with a model pinned the last time, before the favorites are read again', async () => {
+    preferences.pins = [id('fast')];
+    const first = render(<ComposerModelPicker {...props()} />);
+    await waitFor(() => expect(lit()).toBe('Favorites'));
+    fireEvent.click(screen.getByRole('button', { name: 'Codex' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Pin Deep' }));
+    await screen.findByRole('button', { name: 'Unpin Deep' });
+    first.unmount();
+    vi.mocked(fetchModelPickerData).mockReturnValue(new Promise(() => {}));
+    render(<ComposerModelPicker {...props()} />);
+    expect(model('Deep').closest('.composer-picker-model')?.textContent).toContain('⌘2');
   });
 
-  it('opens below the composer frame that holds the trigger, not over its edge', () => {
-    layout.content = 150;
-    const trigger = triggerAt(270);
-    const frame = document.createElement('div');
-    frame.className = 'terminal-composer';
-    frame.getBoundingClientRect = () => ({ top: 200, bottom: 310, left: 0, right: 600, width: 600, height: 110, x: 0, y: 200, toJSON: () => ({}) });
-    frame.append(trigger);
-    document.body.append(frame);
-    triggers.push(frame);
-    render(<ComposerModelPicker {...baseProps} anchor={{ ...baseProps.anchor, trigger, preferBelow: true }} />);
-    expect(surfaceTop()).toBe(316);
+  it('stays on the runtime a row was aimed at while the favorites were on their way', async () => {
+    let resolve!: (value: Awaited<ReturnType<typeof fetchModelPickerData>>) => void;
+    vi.mocked(fetchModelPickerData).mockReturnValueOnce(new Promise(done => { resolve = done; }));
+    render(<ComposerModelPicker {...props()} />);
+    fireEvent.keyDown(search(), { key: 'ArrowDown' });
+    await act(async () => resolve({ preferences: { ...emptyModelPickerPreferences(), pins: [id('fast')] }, usage: [] }));
+    expect(lit()).toBe('Codex');
   });
 
-  it('flips a below-preferring summary above when only that side fits', () => {
-    const trigger = triggerAt(700);
-    render(<ComposerModelPicker {...baseProps} anchor={{ ...baseProps.anchor, trigger, preferBelow: true }} />);
-    expect(surfaceTop()).toBe(694 - 260);
+  it('search finds models of every runtime, whichever tab is open', async () => {
+    more.groups = [claude()]; const p = props(); render(<ComposerModelPicker {...p} />); await act(async () => {});
+    fireEvent.change(search(), { target: { value: 'opus' } });
+    expect(lit()).toBeUndefined();
+    fireEvent.keyDown(search(), { key: 'Enter' });
+    await waitFor(() => expect(p.onSwitchRuntime).toHaveBeenCalledWith('claude'));
+    await waitFor(() => expect(p.onSaveModel).toHaveBeenCalledWith('opus'));
   });
 
-  it('opens above a composer near the bottom of the window', () => {
-    const trigger = triggerAt(700);
-    render(<ComposerModelPicker {...baseProps} anchor={{ ...baseProps.anchor, trigger }} />);
-    expect(surfaceTop()).toBe(694 - 260);
+  it('a switch beside another model picks that model first', async () => {
+    const order: string[] = [];
+    more.groups = [claude({ capabilities: { ...caps, supportedReasoningLevels: ['low', 'max'], ultracode: true } })];
+    const p = props();
+    vi.mocked(p.onSwitchRuntime).mockImplementation(runtime => { order.push(runtime); });
+    vi.mocked(p.onSaveModel).mockImplementation(name => { order.push(name); });
+    render(<ComposerModelPicker {...p} ultracode={{ enabled: false }} onSaveUltracode={on => { order.push(`ultracode ${on}`); }} />); await act(async () => {});
+    expect(screen.queryByRole('switch')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Claude' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Ultracode' }));
+    await waitFor(() => expect(order).toEqual(['claude', 'opus', 'ultracode true']));
   });
 
-  it('moves a summary opened above as its catalog arrives, in the commit that adds the rows', () => {
-    layout.content = 60;
-    const trigger = triggerAt(700);
-    const switched = { ...baseProps, anchor: { ...baseProps.anchor, trigger }, modelsLoading: true, providerModels: [],
-      resolvedBinding: { runtime: 'claude', provider: undefined, model: undefined, reasoning: undefined, source: 'pending' as const } };
-    const view = render(<ComposerModelPicker {...switched} />);
-    expect(surfaceTop()).toBe(694 - 90);
-    layout.content = 230;
-    view.rerender(<ComposerModelPicker {...switched} modelsLoading={false} catalogCapabilities={baseProps.agentStatus!.capabilities}
-      providerModels={[{ id: 'opus', label: 'Opus' }]} />);
-    expect(surfaceTop()).toBe(694 - 260);
+  it('the effort column follows a model changed elsewhere while the picker is open', async () => {
+    const p = props(); const view = render(<ComposerModelPicker {...p} />); await act(async () => {});
+    view.rerender(<ComposerModelPicker {...p} resolvedBinding={{ ...p.resolvedBinding, model: 'deep' }} />);
+    expect(document.querySelector('.composer-picker-effort-model')?.textContent).toBe('Deep');
   });
 
-  it('keeps the side it opened on while moving to a sub-page', () => {
-    const trigger = triggerAt(270);
-    render(<ComposerModelPicker {...baseProps} anchor={{ ...baseProps.anchor, trigger }} />);
-    expect(surfaceTop()).toBe(306);
-    layout.content = 100;
-    fireEvent.click(screen.getByRole('button', { name: 'Select runtime: Codex' }));
-    expect(screen.getByRole('menu', { name: 'Runtimes' })).toBeTruthy();
-    expect(surfaceTop()).toBe(306);
+  it('makers without a drawn mark show their initials', async () => {
+    more.groups = [['cerebras', 'Cerebras · Pi'], ['groq', 'Groq · Pi'], ['google', 'Google · Pi']].map(([provider, label]) =>
+      claude({ id: `pi:${provider}`, runtime: 'pi', provider, label }));
+    render(<ComposerModelPicker {...props()} />); await act(async () => {});
+    expect(screen.getByRole('button', { name: 'Cerebras · Pi' }).textContent).toBe('C');
+    expect(screen.getByRole('button', { name: 'Groq · Pi' }).textContent).toBe('G');
+    expect(screen.getByRole('button', { name: 'Google · Pi' }).textContent).toBe('');
   });
 
-  describe('Ultracode', () => {
-    const claude: Partial<ComposerModelPickerProps> = {
-      resolvedBinding: { runtime: 'claude', model: 'opus', reasoning: 'high', provider: undefined, source: 'node' },
-      catalogCapabilities: { ...baseProps.agentStatus!.capabilities, ultracode: true },
-      providerModels: [{ id: 'opus', label: 'Opus' }],
-    };
-
-    it('is a switch under the effort slider on a runtime that has it, saved for the chat', async () => {
-      const onSaveUltracode = vi.fn(async () => {});
-      const view = render(<ComposerModelPicker {...baseProps} {...claude} ultracode={{ enabled: false }} onSaveUltracode={onSaveUltracode} />);
-      const toggle = screen.getByRole('switch', { name: /Ultracode/ });
-      expect(toggle.getAttribute('aria-checked')).toBe('false');
-      expect(toggle.textContent).toMatch(/multi-agent workflow for each task/);
-      // Ultracode's row has no glyph: on the model button it is the mark's dot.
-      expect(toggle.querySelector('.composer-picker-glyph')).toBeNull();
-      await act(async () => { fireEvent.click(toggle); });
-      expect(onSaveUltracode).toHaveBeenCalledExactlyOnceWith(true);
-      expect(screen.queryByRole('alert')).toBeNull();
-      // Saved, but the chat's choice has not arrived yet: no step back to off.
-      expect(toggle.getAttribute('aria-checked')).toBe('true');
-      view.rerender(<ComposerModelPicker {...baseProps} {...claude} ultracode={{ enabled: true, available: true }} onSaveUltracode={onSaveUltracode} />);
-      expect(screen.getByRole('switch', { name: /Ultracode/ }).getAttribute('aria-checked')).toBe('true');
-    });
-
-    it('says when the model or setup cannot run it, and shows why a save failed', async () => {
-      const onSaveUltracode = vi.fn(async () => { throw new Error('Ultracode is not available in this chat'); });
-      render(<ComposerModelPicker {...baseProps} {...claude} ultracode={{ enabled: true, available: false }} onSaveUltracode={onSaveUltracode} />);
-      const toggle = screen.getByRole('switch', { name: /Ultracode/ });
-      expect(toggle.textContent).toMatch(/On, but this model or setup cannot run it/);
-      expect(toggle.getAttribute('data-unavailable')).toBe('true');
-      await act(async () => { fireEvent.click(toggle); });
-      expect(onSaveUltracode).toHaveBeenCalledExactlyOnceWith(false);
-      expect(screen.getByRole('alert').textContent).toBe('Ultracode is not available in this chat');
-    });
-
-    it('turns at once while it saves, keeps the summary as it is, and turns back after a failure', async () => {
-      let fail!: (error: Error) => void;
-      const onSaveUltracode = vi.fn(() => new Promise<void>((_, reject) => { fail = reject; }));
-      render(<ComposerModelPicker {...baseProps} {...claude} ultracode={{ enabled: false }} onSaveUltracode={onSaveUltracode} />);
-      const toggle = screen.getByRole('switch', { name: /Ultracode/ }) as HTMLButtonElement;
-      fireEvent.click(toggle);
-      expect(toggle.getAttribute('aria-checked')).toBe('true');
-      expect(screen.queryByText('Saving…')).toBeNull();
-      expect(toggle.disabled).toBe(false);
-      expect((screen.getByRole('slider') as HTMLInputElement).disabled).toBe(false);
-      await act(async () => { fail(new Error('Refused')); });
-      expect(toggle.getAttribute('aria-checked')).toBe('false');
-      expect(screen.getByRole('alert').textContent).toBe('Refused');
-    });
-
-    it('is not offered on a runtime without it, or where the chat cannot have it', () => {
-      const { rerender } = render(<ComposerModelPicker {...baseProps} ultracode={{ enabled: false }} onSaveUltracode={vi.fn()} />);
-      expect(screen.queryByRole('switch')).toBeNull();
-      rerender(<ComposerModelPicker {...baseProps} {...claude} />);
-      expect(screen.queryByRole('switch')).toBeNull();
-    });
-
-    it('Right does not toggle it: only a summary row opens its page', () => {
-      const onSaveUltracode = vi.fn();
-      render(<ComposerModelPicker {...baseProps} {...claude} ultracode={{ enabled: false }} onSaveUltracode={onSaveUltracode} />);
-      const toggle = screen.getByRole('switch', { name: /Ultracode/ });
-      toggle.focus();
-      fireEvent.keyDown(toggle, { key: 'ArrowRight' });
-      expect(onSaveUltracode).not.toHaveBeenCalled();
-      expect(screen.queryByRole('menu')).toBeNull();
-    });
-  });
-
-  describe('speed tier', () => {
-    const ultrafast = { id: 'ultrafast', name: 'Ultrafast', description: 'The fastest available responses for latency-sensitive work.' };
-    const tiered: Partial<ComposerModelPickerProps> = {
-      providerModels: [{ id: 'fast', label: 'Fast', serviceTiers: [ultrafast] }, { id: 'deep', label: 'Deep' }],
-    };
-
-    it("is a switch for each tier the chat's model lists, saved as the tier or standard", async () => {
-      const onSaveServiceTier = vi.fn(async () => {});
-      const view = render(<ComposerModelPicker {...baseProps} {...tiered} serviceTier={null} onSaveServiceTier={onSaveServiceTier} />);
-      const toggle = screen.getByRole('switch', { name: /Ultrafast/ });
-      expect(toggle.getAttribute('aria-checked')).toBe('false');
-      expect(toggle.textContent).toMatch(/fastest available responses/);
-      // The bolt the model button shows for it leads the row, hidden from the switch's name.
-      const glyph = toggle.firstElementChild;
-      expect(glyph?.classList.contains('composer-picker-glyph')).toBe(true);
-      expect(glyph?.getAttribute('aria-hidden')).toBe('true');
-      expect(screen.getByRole('switch', { name: /^Ultrafast The fastest/ })).toBe(toggle);
-      await act(async () => { fireEvent.click(toggle); });
-      expect(onSaveServiceTier).toHaveBeenCalledExactlyOnceWith('ultrafast');
-      expect(toggle.getAttribute('aria-checked')).toBe('true');
-      view.rerender(<ComposerModelPicker {...baseProps} {...tiered} serviceTier="ultrafast" onSaveServiceTier={onSaveServiceTier} />);
-      await act(async () => { fireEvent.click(screen.getByRole('switch', { name: /Ultrafast/ })); });
-      expect(onSaveServiceTier).toHaveBeenLastCalledWith(null);
-    });
-
-    it('turns back after a failed save', async () => {
-      const onSaveServiceTier = vi.fn(async () => { throw new Error('Chat not found'); });
-      render(<ComposerModelPicker {...baseProps} {...tiered} serviceTier={null} onSaveServiceTier={onSaveServiceTier} />);
-      const toggle = screen.getByRole('switch', { name: /Ultrafast/ });
-      await act(async () => { fireEvent.click(toggle); });
-      expect(toggle.getAttribute('aria-checked')).toBe('false');
-      expect(screen.getByRole('alert').textContent).toBe('Chat not found');
-    });
-
-    it('is not offered for a model without tiers, or where the chat cannot have one', () => {
-      const { rerender } = render(<ComposerModelPicker {...baseProps} {...tiered}
-        resolvedBinding={{ ...baseProps.resolvedBinding, model: 'deep' }} serviceTier={null} onSaveServiceTier={vi.fn()} />);
-      expect(screen.queryByRole('switch')).toBeNull();
-      rerender(<ComposerModelPicker {...baseProps} {...tiered} />);
-      expect(screen.queryByRole('switch')).toBeNull();
-    });
-  });
 });

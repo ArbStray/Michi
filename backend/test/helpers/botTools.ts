@@ -1,5 +1,5 @@
 import type { BotCaller, BotServices } from '../../src/services/bots/contract';
-import { unimplemented } from '../../src/services/bots/contract';
+import { unimplemented } from './unimplemented';
 import type { BotTaskDto, BotStep } from 'michi-shared';
 import type { ThreadMessagingDeps } from '../../src/agents/threadMessageTool';
 import type { AgentSession } from '../../src/agents/types';

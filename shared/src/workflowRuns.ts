@@ -121,6 +121,8 @@ export interface WorkflowStartedByDto {
 export interface WorkflowSaveDto {
   /** The name it saves as: `meta.name`. */
   name: string;
+  /** Saving this name hides the built-in template; it never changes that template. */
+  hides?: "builtin";
   /** Set once saved (and so trusted). */
   saved?: { source: "repo" | "personal" };
 }
@@ -737,7 +739,8 @@ function parseScriptRunFields(raw: Record<string, unknown>): Partial<WorkflowRun
   const saveName = clampWorkflowText(save?.name, WORKFLOW_LIMITS.title);
   if (save && saveName) {
     const source = record(save.saved)?.source;
-    out.save = { name: saveName, ...(source === "repo" || source === "personal" ? { saved: { source } } : {}) };
+    out.save = { name: saveName, ...(save.hides === "builtin" ? { hides: "builtin" } : {}),
+      ...(source === "repo" || source === "personal" ? { saved: { source } } : {}) };
   }
   // A run has one view for good: a script plan beside a multi-model view, or a retired workflow plan's, is dropped.
   const scriptPlan = raw.multiModel == null && raw.multiModelGraph == null ? parseWorkflowScriptPlanView(raw.scriptPlan) : null;

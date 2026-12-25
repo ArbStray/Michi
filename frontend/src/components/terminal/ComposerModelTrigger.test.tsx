@@ -16,19 +16,64 @@ function trigger(props: Partial<React.ComponentProps<typeof ComposerModelTrigger
     isStreaming={false} onOpenModelMenu={vi.fn()} {...props} />);
 }
 
-it('explains the streaming lock without removing model settings from keyboard focus', async () => {
+it('opens model settings by click and keyboard while the reply is streaming', async () => {
   const onOpenModelMenu = vi.fn();
   trigger({ isStreaming: true, onOpenModelMenu });
   const chip = screen.getByRole('button', { name: /Model settings/ });
-  expect(chip.getAttribute('aria-disabled')).toBe('true');
+  expect(chip.hasAttribute('aria-disabled')).toBe(false);
   expect(chip.hasAttribute('disabled')).toBe(false);
   chip.focus();
   expect(document.activeElement).toBe(chip);
   fireEvent.click(chip);
   fireEvent.keyDown(chip, { key: 'ArrowDown' });
-  expect(onOpenModelMenu).not.toHaveBeenCalled();
+  expect(onOpenModelMenu).toHaveBeenCalledTimes(2);
   fireEvent.mouseEnter(chip);
-  expect((await screen.findByRole('tooltip')).textContent).toBe('Available when the reply ends');
+  expect((await screen.findByRole('tooltip')).textContent).toMatch(/Opus · High/);
+});
+
+describe('ComposerModelTrigger — pending selection', () => {
+  const runningBinding = { runtime: 'claude', model: 'sonnet', reasoning: 'high' as const, provider: undefined, source: 'node' as const };
+  beforeEach(() => { vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })); });
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it('shows the next model with a neutral clock and distinguishes the running reply in two lines', async () => {
+    trigger({ isStreaming: true, runningBinding, providerModels: [{ id: 'opus', label: 'Opus' }, { id: 'sonnet', label: 'Sonnet' }] });
+    const chip = screen.getByRole('button', { name: /Model settings/ });
+    expect(chip.querySelector('.t-chip-label')?.textContent).toBe('Opus');
+    expect(chip.querySelector('svg.composer-model-trigger-pending')).not.toBeNull();
+    expect(chip.querySelector('.composer-model-badge')).toBeNull();
+    expect(chip.getAttribute('title')).toBe('Next message: claude · Opus · High\nThis reply: claude · Sonnet');
+    fireEvent.mouseEnter(chip);
+    const tooltip = await screen.findByRole('tooltip');
+    expect(tooltip.textContent).toBe('Next message: claude · Opus · HighThis reply: claude · Sonnet');
+    expect(tooltip.querySelector('br')).not.toBeNull();
+  });
+
+  it('marks an effort-only change and returns to normal when the bound selection matches', () => {
+    const view = trigger({ runningBinding: { ...runningBinding, model: 'opus', reasoning: 'low' as const } });
+    expect(view.container.querySelector('.composer-model-trigger-pending')).not.toBeNull();
+    view.rerender(<ComposerModelTrigger toolbarTier={0} agentStatus={null}
+      resolvedBinding={{ ...runningBinding, model: 'opus' }} runningBinding={{ ...runningBinding, model: 'opus' }}
+      catalogCapabilities={capabilities} providerModels={[{ id: 'opus', label: 'Opus' }]}
+      isStreaming onOpenModelMenu={vi.fn()} />);
+    expect(view.container.querySelector('.composer-model-trigger-pending')).toBeNull();
+    expect(screen.getByRole('button').getAttribute('title')).toBe('claude · Opus · High');
+  });
+
+  it('keeps the pending signal and accessible names in the phone-sized chip', () => {
+    vi.stubGlobal('innerWidth', 390);
+    trigger({ isStreaming: true, runningBinding });
+    const chip = screen.getByRole('button', { name: /Next message: claude · Opus · High/ });
+    expect(chip.querySelector('.composer-model-trigger-pending')).not.toBeNull();
+    expect(chip.querySelector('.t-chip-label')).toBeNull();
+  });
+
+  it('keeps a locked binding read-only even during streaming', () => {
+    const onOpenModelMenu = vi.fn();
+    trigger({ isStreaming: true, locked: true, onOpenModelMenu });
+    fireEvent.click(screen.getByRole('button'));
+    expect(onOpenModelMenu).not.toHaveBeenCalled();
+  });
 });
 
 describe('ComposerModelTrigger — Ultracode', () => {

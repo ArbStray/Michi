@@ -48,7 +48,6 @@ test('background Ultrafast is saved, survives reload, and leaves when the picker
   await expect(speed).toBeChecked();
   await page.getByRole('button', { name: /^Runs on/ }).click();
   const picker = page.getByRole('dialog', { name: 'Model settings' });
-  await picker.getByRole('button', { name: /^Select model:/ }).click();
   await picker.getByRole('menuitemradio', { name: 'Plain' }).click();
   await expect(speed).toHaveCount(0);
   expect(settings.modelId).toBe('plain');

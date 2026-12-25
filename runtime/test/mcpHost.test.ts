@@ -575,6 +575,30 @@ test('disposing a slot aborts its in-flight tool calls', async (t) => {
   assert.equal(textOf(await pending), 'aborted');
 });
 
+test('a client that closes its connection aborts its call', async (t) => {
+  const { host } = await startHost(t);
+  let started!: () => void;
+  const running = new Promise<void>((resolve) => { started = resolve; });
+  let aborted!: () => void;
+  const gone = new Promise<void>((resolve) => { aborted = resolve; });
+  host.registerTool({
+    ...echoTool,
+    name: 'wait',
+    handler: (_args, ctx) => new Promise((resolve) => {
+      ctx.signal.addEventListener('abort', () => { aborted(); resolve({ content: [] }); });
+      started();
+    }),
+  });
+  const req = http.request(slotOn(host, 'a', 'w1').endpoint().url, {
+    method: 'POST', agent: false, headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+  });
+  req.on('error', () => {});
+  req.end(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'wait', arguments: {} } }));
+  await running;
+  req.destroy();
+  await gone;
+});
+
 // ---------------------------------------------------------------------------
 // Builtins
 

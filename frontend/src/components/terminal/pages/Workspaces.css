@@ -35,9 +35,8 @@
   gap: 5px;
   font-size: var(--fs-xs);
   color: var(--term-run);
-  font-weight: 700;
-  letter-spacing: var(--ls-caps);
+  font-weight: 500;
 }
 
 .workspaces-live--measure { position: absolute; visibility: hidden; pointer-events: none; }
-.workspaces-live--measure::after { content: 'LIVE'; }
+.workspaces-live--measure::after { content: 'Live'; }

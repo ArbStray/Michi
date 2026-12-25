@@ -79,10 +79,18 @@ export function claudeLacksRestrictedFlag(stderr: string): boolean {
 }
 
 /**
+ * How long Claude Code waits for one call of a Michi tool, in ms: the
+ * longest a Node timer takes. Without a server's own `timeout` it drops a
+ * call that has been silent for 300 s, and a card waits for the user's
+ * answer with no time limit (claudeUserInput.ts): the answer would reach
+ * nobody, and the agent would ask again.
+ */
+const MICHI_MCP_CALL_TIMEOUT_MS = 2_147_483_647;
+
+/**
  * Build the inline --mcp-config JSON string for a claude subprocess from the
  * slot's endpoint (McpSlotProvider.endpoint): its URL routes the call back to
- * the owning session's callbacks. Claude's entry carries the URL only, no
- * headers.
+ * the owning session's callbacks. Claude's entry carries no headers.
  *
  * claude exposes tools from this server as mcp____michi_internal____<tool>
  * e.g. mcp____michi_internal____approve
@@ -99,6 +107,7 @@ export function buildClaudeMcpConfig(
       [MICHI_INTERNAL_MCP_NAME]: {
         type: 'http',
         url: endpoint.url,
+        timeout: MICHI_MCP_CALL_TIMEOUT_MS,
         ...(options.alwaysLoad ? { alwaysLoad: true } : {}),
       },
     },

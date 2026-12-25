@@ -27,6 +27,13 @@ interface EventRow {
   payload: string;
 }
 
+/** The events that are only the next piece of a text (the answer's or a thought's): consecutive ones are stored as one row. */
+type TextEvent = Extract<ChatStreamEvent, { event: 'chunk' | 'thought' }>;
+
+function isTextEvent(event: ChatStreamEvent): event is TextEvent {
+  return event.event === 'chunk' || event.event === 'thought';
+}
+
 function chunkIdentity(event: ChatStreamEvent): string {
   const { text: _text, seq: _seq, observedAt: _observedAt, ...identity } = event.data as Record<string, unknown>;
   return JSON.stringify(identity);
@@ -42,9 +49,10 @@ const INSERT_SQL = `INSERT OR IGNORE INTO turn_stream_events
  * checkpoint still in flight when finalization writes) adds nothing; the
  * deterministic key makes a replayed insert a no-op. Only this turn's own
  * events are written: a late event of another turn is dropped here rather
- * than failing the turn's write. Consecutive text chunks merge into one row
- * that keeps every chunk's length, so a cursor inside it reads exactly the
- * text it has not applied. Returns the bytes written.
+ * than failing the turn's write. Consecutive chunks of the answer, or of a
+ * thought, merge into one row that keeps every chunk's length, so a cursor
+ * inside it reads exactly the text it has not applied, and the first one's
+ * time, which is when the text's block started. Returns the bytes written.
  */
 export function appendTurnStreamEvents(db: DbPrimitives, snapshot: TurnWriteSnapshot): number {
   const events = snapshot.streamEvents;
@@ -61,12 +69,12 @@ export function appendTurnStreamEvents(db: DbPrimitives, snapshot: TurnWriteSnap
       || event.data.assistantId !== snapshot.assistantId) continue;
     through = seq;
     const previous = rows.at(-1);
-    if (event.event === 'chunk' && previous?.event.event === 'chunk'
+    if (isTextEvent(event) && previous?.event.event === event.event
       && seq === previous.event.data.seq! + 1 && chunkIdentity(event) === chunkIdentity(previous.event)) {
       previous.lengths!.push(event.data.text.length);
-      previous.event = { ...event, data: { ...event.data, text: previous.event.data.text + event.data.text } };
+      previous.event = { ...event, data: { ...previous.event.data, seq, text: previous.event.data.text + event.data.text } };
     } else {
-      rows.push({ event, first: seq, lengths: event.event === 'chunk' ? [event.data.text.length] : null });
+      rows.push({ event, first: seq, lengths: isTextEvent(event) ? [event.data.text.length] : null });
     }
   }
   let bytes = 0;
@@ -81,12 +89,12 @@ export function appendTurnStreamEvents(db: DbPrimitives, snapshot: TurnWriteSnap
   return bytes;
 }
 
-/** The stored events from `fromSeq` (inclusive), a merged chunk cut to the text from that seq. */
+/** The stored events from `fromSeq` (inclusive), a merged row cut to the text from that seq. */
 export function readTurnStreamEvents(db: DbPrimitives, turnId: string, fromSeq: number): ChatStreamEvent[] {
   return db.all<EventRow>(`SELECT seq, first_seq, chunk_lengths, payload FROM turn_stream_events
     WHERE turn_id = ? AND seq >= ? ORDER BY seq`, turnId, fromSeq).map(row => {
     const event = JSON.parse(row.payload) as ChatStreamEvent;
-    if (event.event !== 'chunk' || fromSeq <= row.first_seq || !row.chunk_lengths) return event;
+    if (!isTextEvent(event) || fromSeq <= row.first_seq || !row.chunk_lengths) return event;
     const lengths = JSON.parse(row.chunk_lengths) as number[];
     const offset = lengths.slice(0, fromSeq - row.first_seq).reduce((sum, length) => sum + length, 0);
     return { ...event, data: { ...event.data, text: event.data.text.slice(offset) } };

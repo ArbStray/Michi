@@ -107,6 +107,22 @@ describe('streamed writes', () => {
     expect(reply(result.current.shown)).toBe(`${before}ab`);
   });
 
+  // Each key typed in a composer writes the draft and asks for a prewarm.
+  it('stay held when a composer asks for its session', () => {
+    const { result } = renderHook(
+      () => ({ dispatch: useChatActions().dispatch, prewarm: useChatActions().prewarmSession, shown: useChatNode('n1') }),
+      { wrapper },
+    );
+    act(() => result.current.dispatch({ type: 'create', nodeId: 'n1', projectId: 'p1' } as ChatAction));
+    const note = vi.spyOn(NodeChangeTracker.prototype, 'note');
+    for (const value of ['h', 'hi']) {
+      act(() => { result.current.dispatch({ type: 'set-composer-draft', nodeId: 'n1', draft: { value, mentions: [] } }); result.current.prewarm('n1'); });
+    }
+    act(() => { vi.advanceTimersByTime(20); });
+    expect(result.current.shown?.composerDraft?.value).toBe('hi');
+    expect(note).not.toHaveBeenCalled();
+  });
+
   // A frame of an open pane's stream must not copy the map or render
   // ChatProvider: both walk every node of every workspace (4,474 on
   // 2026-12-21), sixty or a hundred and twenty times a second.

@@ -3,8 +3,8 @@
  * 0112_workflow_trust): one row per owner, workspace (repo templates; NULL
  * for personal and built-in ones), source and name, overwritten when trusted
  * again. A template is trusted only while its file still has the sha256 the
- * row records, so one changed byte, or a deleted file, ends it. Only the UI
- * writes rows (routes/workflowScripts.ts, the UI-token guard). Every read and
+ * row records, so one changed byte, or a deleted file, ends it. The UI and
+ * save_workflow's single-use approval write rows. Every read and
  * write names the owner; another owner's row reads as absent.
  */
 import { randomUUID } from 'node:crypto';

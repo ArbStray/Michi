@@ -1,5 +1,5 @@
 import { useSidebarRowMotion } from './sidebar/sidebarRowMotion';
-import React, { useCallback, useId, useMemo, useState } from 'react';
+import React, { useCallback, useId, useMemo, useRef, useState } from 'react';
 import { AnimatePresence } from 'motion/react';
 import { shallowArrayEqual, useChatActions, useChatNodesSnapshot, useChatPanes, useChatProjects, useStructuralSnapshot } from '../../state/chatStore';
 import { usePrefs } from '../../state/prefs';
@@ -19,7 +19,7 @@ import { rowKeyDown } from './sidebar/rowKeyboard';
 import { isRowBodyDoubleClick } from './sidebar/rowDoubleClick';
 import { Row } from './primitives';
 import { Chevron } from './ThreadRow';
-import { SIDEBAR_ROW_GEOM, spinePadding, WORKSPACE_ICON_GAP, WORKSPACE_ICON_SIZE, type RowGeom } from './sidebarRowStyle';
+import { sidebarRowGeom, rowPadding, WORKSPACE_ICON_GAP, WORKSPACE_ICON_SIZE, type RowGeom } from './sidebarRowStyle';
 import type { Project, ChatNodeState, Tree } from '../../state/chatTypes';
 import { SidebarScroller } from './SidebarScroller';
 import { CheckCheckIcon } from './icons';
@@ -67,9 +67,9 @@ export default function WorkspaceTree({
    *  active highlights so the sidebar doesn't claim something is open when
    *  the user has navigated away. The workspace row still gets a marker. */
   chatViewActive?: boolean;
-  /** The Workspaces header's "All N ›": opens the Workspaces page. Omit to hide it. */
+  /** The phone drawer's "All N ›" in the top header: opens the Workspaces page. Omit to hide it. */
   onOpenWorkspaces?: () => void;
-  /** The Workspaces page is on screen: "All N ›" reads as current. */
+  /** The Workspaces page is on screen: the phone drawer's "All N ›" reads as current. */
   workspacesPageOpen?: boolean;
   /** The tree is the phone drawer's: its folder rows follow ST-36 (useSidebarTreeController). */
   phoneDrawer?: boolean;
@@ -107,7 +107,7 @@ export default function WorkspaceTree({
   // Conversations whose workflow or background agents still run after their turn ended.
   const workRunning = useRunningWorkNodeIds();
   const questions = useWaitingOnYouNodeIds();
-  const geom = SIDEBAR_ROW_GEOM;
+  const geom = sidebarRowGeom(phoneDrawer);
   const earlierGroupId = `sidebar-earlier-${useId().replace(/[^\w-]/g, '')}`;
 
   const liveProjects = useMemo(
@@ -217,21 +217,35 @@ export default function WorkspaceTree({
 
   // Liveness and pins are structural fields, so these keep their identity
   // while tokens stream (and the memoized rows they go to stay put).
+  // Every closure here reads the maps through a ref: one that captured a map
+  // would keep it, with the messages then loaded, for as long as any callback
+  // memoized in the same render lasts (see chatStore useDeletedNodeIdsKey).
+  const nodesRef = useRef(nodesSnapshot);
+  nodesRef.current = nodesSnapshot;
   const structuralNodes = useStructuralSnapshot(nodesSnapshot);
+  const structuralNodesRef = useRef(structuralNodes);
+  structuralNodesRef.current = structuralNodes;
   const isAlive = useCallback(
-    (id: string) => !structuralNodes[id]?.deletedAt && isSidebarConversationNode(structuralNodes[id]),
+    (id: string) => {
+      const node = structuralNodesRef.current[id];
+      return !node?.deletedAt && isSidebarConversationNode(node);
+    },
+    // Listed for what the ref reads: its answers change with the structure.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [structuralNodes],
   );
   const nodePinnedAt = useCallback<NodePinnedAt>(
-    (id) => structuralNodes[id]?.pinnedAt,
+    (id) => structuralNodesRef.current[id]?.pinnedAt,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [structuralNodes],
   );
 
   const branchIdsForProject = useCallback(
     (project: Project) => flattenBranchIds(project.trees, project.edges, isAlive, nodePinnedAt, phoneDrawer ? undefined : {
-      nodes: structuralNodes, focusedNodeId, questions,
-      getOpenState: (id) => structuralNodes[id]?.status === 'streaming' || workRunning.has(id) ? 'streaming' : 'none',
+      nodes: structuralNodesRef.current, focusedNodeId, questions,
+      getOpenState: (id) => structuralNodesRef.current[id]?.status === 'streaming' || workRunning.has(id) ? 'streaming' : 'none',
     }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [isAlive, nodePinnedAt, phoneDrawer, structuralNodes, focusedNodeId, questions, workRunning],
   );
   const {
@@ -353,11 +367,11 @@ export default function WorkspaceTree({
       project.id,
       activeProjectId,
     );
-    const mergeTrees = project.trees.filter((t) => t.kind === 'merge' && isSidebarListedThread(t, nodesSnapshot[t.rootNodeId]));
+    const mergeTrees = project.trees.filter((t) => t.kind === 'merge' && isSidebarListedThread(t, nodesRef.current[t.rootNodeId]));
     const isActive = project.id === activeProjectId;
     const mergeGroups = isActive
       ? sortTrees(mergeTrees, project.activeTreeId).map((t) => {
-          const sources = (nodesSnapshot[t.rootNodeId]?.mergeSources ?? []) as string[];
+          const sources = (nodesRef.current[t.rootNodeId]?.mergeSources ?? []) as string[];
           return { mergeNodeId: t.rootNodeId, sources, mergeTreeId: t.id };
         })
       : [];
@@ -392,7 +406,7 @@ export default function WorkspaceTree({
             key={`merged-${project.id}`}
             project={project}
             mergeGroups={mergeGroups}
-            nodesSnapshot={nodesSnapshot}
+            nodesSnapshot={nodesRef.current}
             focusedNodeId={focusedNodeId}
             collapsedMergeGroups={collapsedMergeGroups}
             toggleMergeGroup={toggleMergeGroup}
@@ -479,12 +493,15 @@ export default function WorkspaceTree({
         const { recent, earlier } = unreadFilterOn
           ? { recent: unpinned, earlier: [] }
           : splitEarlierWorkspaces(unpinned, {
-              activeProjectId, now: Date.now(), nodes: nodesSnapshot, openPaneIds: openPanes, workRunning,
+              activeProjectId, now: Date.now(), nodes: nodesRef.current, openPaneIds: openPanes, workRunning,
             });
         const earlierOpen = prefs.sidebarExpanded.groups?.[EARLIER_GROUP_KEY] === true;
-        // "All N ›" rides the top header, Pinned's when there is one, so it is
-        // in view without scrolling past every pinned workspace.
-        const allLink = onOpenWorkspaces && liveProjects.length > 0 ? (
+        // The phone drawer only: "All N ›" rides the top header, Pinned's when
+        // there is one, so it is in view without scrolling past every pinned
+        // workspace. The desktop has no "Workspaces" label and no link (owner
+        // 2026-12-22): its list starts with the first workspace, and the
+        // Workspaces page is ⌘O and ⌘K's Workspaces.
+        const allLink = phoneDrawer && onOpenWorkspaces && liveProjects.length > 0 ? (
           <AllWorkspacesLink count={liveProjects.length} current={workspacesPageOpen} onOpen={onOpenWorkspaces} />
         ) : null;
         return (
@@ -499,7 +516,7 @@ export default function WorkspaceTree({
             )}
             {unpinned.length > 0 && (
               <>
-                <SectionLabel label="Workspaces" action={showPinnedSection ? null : allLink} />
+                {phoneDrawer && <SectionLabel label="Workspaces" action={showPinnedSection ? null : allLink} />}
                 <div className="sb-section-items">
                   {recent.map((p, index) => renderProject(p, { dnd: dndFor(p.id), move: moveWithin(recent, index) }))}
                   {earlier.length > 0 && (
@@ -566,7 +583,7 @@ function SectionLabel({ label, action }: { label: string; action?: React.ReactNo
   );
 }
 
-/** The quiet way to the Workspaces page, at the right end of a section header. */
+/** The phone drawer's quiet way to the Workspaces page, at the right end of a section header. */
 function AllWorkspacesLink({ count, current, onOpen }: { count: number; current: boolean; onOpen: () => void }) {
   return (
     <button
@@ -585,7 +602,8 @@ function AllWorkspacesLink({ count, current, onOpen }: { count: number; current:
  * Earlier · N: workspaces nobody touched for a month, folded at the end of
  * Projects. Closed by default; its open state is remembered with the rest of
  * the sidebar's (`sidebarExpanded.groups`). Shaped like a workspace header,
- * with a chevron where a workspace has its folder, but quieter.
+ * but quieter: in the phone drawer with a chevron where a workspace has its
+ * folder, on the desktop with the word on the spine and the chevron after it.
  */
 function EarlierGroup({ id, count, open, geom, onToggle, children }: {
   id: string;
@@ -615,8 +633,9 @@ function EarlierGroup({ id, count, open, geom, onToggle, children }: {
           display: 'flex',
           alignItems: 'center',
           gap: geom.workspaceAsHeader ? WORKSPACE_ICON_GAP : 6,
+          // A Row: its box bleeds as the thread rows' do (rowPadding).
           padding: geom.workspaceAsHeader
-            ? `3px ${spinePadding(geom, geom.rightGap)} 3px ${spinePadding(geom, geom.titleX)}`
+            ? `3px ${rowPadding(geom).paddingRight} 3px ${rowPadding(geom).paddingLeft}`
             : 'var(--sb-row-py, 5px) calc(10px + var(--sb-inset, 0px)) var(--sb-row-py, 4px) calc(4px + var(--sb-inset, 0px))',
           ...(geom.workspaceAsHeader ? {} : { borderLeft: '2px solid transparent' }),
           fontSize: 'var(--sb-fs, var(--fs-xl))',
@@ -624,9 +643,10 @@ function EarlierGroup({ id, count, open, geom, onToggle, children }: {
           color: 'var(--term-muted)',
         }}
       >
-        <span aria-hidden="true" className="sidebar-earlier__chevron" data-open={open || undefined} style={{ width: WORKSPACE_ICON_SIZE }}>›</span>
+        {!geom.flush && <span aria-hidden="true" className="sidebar-earlier__chevron" data-open={open || undefined} style={{ width: WORKSPACE_ICON_SIZE }}>›</span>}
         <span>Earlier</span>
         <span className="sidebar-earlier__count">· {count}</span>
+        {geom.flush && <span aria-hidden="true" className="sidebar-earlier__chevron" data-open={open || undefined}>›</span>}
       </Row>
       {open && (
         <div id={id} role="group" aria-label="Earlier workspaces">
@@ -695,7 +715,7 @@ function MergedGroupsSection({
                 gap: 5,
                 // +--sb-inset indents the text; full-bleed box keeps the focused
                 // borderLeft flush to the sidebar edge (see index.css / ThreadRow).
-                padding: 'var(--sb-row-py, 4px) calc(10px + var(--sb-inset, 0px)) var(--sb-row-py, 4px) calc(8px + var(--sb-inset, 0px))',
+                padding: 'var(--sb-row-py, 4px) calc(10px + var(--sb-inset, 0px)) var(--sb-row-py, 4px) calc(8px + var(--sb-inset, 0px) + var(--sb-bleed-left, 0px))',
                 background: isFocused ? 'var(--term-alt)' : 'transparent',
                 borderLeft: isFocused
                   ? '2px solid var(--term-accent)'
@@ -745,7 +765,7 @@ function MergedGroupsSection({
                     display: 'flex',
                     alignItems: 'center',
                     gap: 6,
-                    padding: 'var(--sb-row-py, 4px) calc(10px + var(--sb-inset, 0px)) var(--sb-row-py, 4px) calc(28px + var(--sb-inset, 0px))',
+                    padding: 'var(--sb-row-py, 4px) calc(10px + var(--sb-inset, 0px)) var(--sb-row-py, 4px) calc(28px + var(--sb-inset, 0px) + var(--sb-bleed-left, 0px))',
                     background: focused ? 'var(--term-alt)' : undefined,
                     borderLeft: focused
                       ? '2px solid var(--term-accent)'
@@ -790,7 +810,7 @@ function MergedGroupsSection({
                     display: 'flex',
                     alignItems: 'center',
                     gap: 6,
-                    padding: 'var(--sb-row-py, 4px) calc(10px + var(--sb-inset, 0px)) var(--sb-row-py, 4px) calc(28px + var(--sb-inset, 0px))',
+                    padding: 'var(--sb-row-py, 4px) calc(10px + var(--sb-inset, 0px)) var(--sb-row-py, 4px) calc(28px + var(--sb-inset, 0px) + var(--sb-bleed-left, 0px))',
                     background: focused ? 'var(--term-alt)' : undefined,
                     borderLeft: focused
                       ? '2px solid var(--term-accent)'

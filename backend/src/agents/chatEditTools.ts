@@ -8,6 +8,7 @@ import type { ChatEditCaller } from './chatEditApproval';
 import { customAgentEditTool } from './customAgentEditTool';
 import type { HostApprover } from './hostApproval';
 import { editSkillTool } from './skillEditTool';
+import { saveWorkflowTool } from './saveWorkflowTool';
 import type { McpTextResult } from './tools/types';
 import { userInstructionsTool } from './userInstructionsTool';
 
@@ -19,8 +20,9 @@ export interface ChatEditTool {
   label: string;
 }
 
-export const CHAT_EDIT_TOOLS: Readonly<Record<'update_user_instructions' | 'edit_skill' | 'edit_custom_agent', ChatEditTool>> = {
+export const CHAT_EDIT_TOOLS: Readonly<Record<'update_user_instructions' | 'edit_skill' | 'edit_custom_agent' | 'save_workflow', ChatEditTool>> = {
   update_user_instructions: { tool: userInstructionsTool, header: 'Instructions', label: 'Update your instructions' },
   edit_skill: { tool: editSkillTool, header: 'Skill', label: 'Edit skill' },
   edit_custom_agent: { tool: customAgentEditTool, header: 'Agent', label: 'Edit custom agent' },
+  save_workflow: { tool: saveWorkflowTool, header: 'Workflow', label: 'Save workflow' },
 };

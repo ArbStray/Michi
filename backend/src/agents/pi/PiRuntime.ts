@@ -221,18 +221,12 @@ export class PiRuntime implements AgentRuntimeWithProviders {
             && !isAssistantProfile(opts.toolProfile)
             && !isMaintenanceProfile(opts.toolProfile);
 
-        // Walk the parent's chain (parent's own ancestors + parent itself).
-        // Lazy-load any session whose getHistory() is empty — this covers the
-        // cold path where the user branches from a parent that hasn't been
-        // re-opened since backend restart.
-        // A native fork's transcript already holds the parent's turns: no text of them.
+        // Read the parent's durable chain even when a native restore left its
+        // in-memory history empty. A native fork already holds those turns.
         const ancestorChain: AgentSession[] = [];
         if (!internal.nativeFork && !opts.branchContext && !isRunOwner(owner) && opts.parentChatId) {
-            sessionRegistry.ensureAncestorChainLoaded(opts.parentChatId);
-            const parent = sessionRegistry.getSession(opts.parentChatId);
-            if (parent) {
-                ancestorChain.push(...sessionRegistry.getAncestors(opts.parentChatId), parent);
-            }
+            sessionRegistry.ensureAncestorChainLoaded(opts.parentChatId, opts.ownerUserId);
+            ancestorChain.push(...sessionRegistry.getAncestors(opts.parentChatId, true, opts.ownerUserId));
         }
 
         const branchContextText = opts.branchContext
@@ -393,11 +387,8 @@ export class PiRuntime implements AgentRuntimeWithProviders {
 
         const ancestorChain: AgentSession[] = [];
         if (parentChatId) {
-            sessionRegistry.ensureAncestorChainLoaded(parentChatId);
-            const parent = sessionRegistry.getSession(parentChatId);
-            if (parent) {
-                ancestorChain.push(...sessionRegistry.getAncestors(parentChatId), parent);
-            }
+            sessionRegistry.ensureAncestorChainLoaded(parentChatId, opts.ownerUserId);
+            ancestorChain.push(...sessionRegistry.getAncestors(parentChatId, true, opts.ownerUserId));
         }
 
         const enableFollowUps = opts.enableFollowUps !== false

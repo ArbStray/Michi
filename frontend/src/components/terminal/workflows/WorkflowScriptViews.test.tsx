@@ -238,9 +238,18 @@ describe('WorktreeChanges and the save row', () => {
     rerender(<WorkflowSaveRow save={{ name: 'review-loop' }} onSave={onSave} repoAvailable={false} />);
     expect((screen.getByRole('radio', { name: 'This repo' }) as HTMLInputElement).disabled).toBe(true);
     rerender(<WorkflowSaveRow save={{ name: 'review-loop', saved: { source: 'repo' } }} />);
-    expect(screen.getByTestId('workflow-save').textContent).toBe('Saved in this repo. Run it with /review-loop · it starts without a plan card next time');
+    expect(screen.getByTestId('workflow-save').textContent).toBe('Saved in this repo. Run it with /review-loop');
     rerender(<WorkflowSaveRow save={{ name: 'review-loop' }} />);
     expect(screen.queryByTestId('workflow-save')).toBeNull();
+  });
+
+  it('says a built-in is hidden on a separate line and still defaults to This repo', () => {
+    const onSave = vi.fn();
+    render(<WorkflowSaveRow save={{ name: 'review-loop', hides: 'builtin' }} onSave={onSave} />);
+    expect(screen.getByText('Hides built-in /review-loop').className).toBe('wf-save-hides');
+    expect((screen.getByRole('radio', { name: 'This repo' }) as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(onSave).toHaveBeenCalledWith('repo');
   });
 });
 
@@ -423,8 +432,8 @@ describe('Claude and Kiro runs with the Workflows toggle off', () => {
       render(<WorkflowRunPane run={kiroWatchRun({ approvals: [approval] })} identity={{ backendConnectionId: 'local', id: 'wfr_kiro' }} onClose={() => {}} />);
       const pane = screen.getByTestId('workflow-run-pane');
       expect(pane.textContent).not.toMatch(/Checked|Not checked yet/);
-      expect(pane.textContent).toContain('needs approval');
-      expect(pane.textContent).not.toContain('needs your approval');
+      expect(pane.textContent).toContain('Needs approval');
+      expect(pane.textContent).not.toContain('Needs your approval');
     } finally {
       vi.useRealTimers();
     }

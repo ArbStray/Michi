@@ -172,24 +172,29 @@ export class StructureRefreshScheduler {
 export interface StructureReadPlan {
   /** Renderer ids of the workspaces to re-read. */
   workspaceIds: Set<string>;
+  /** Threads the changes name, which this window may not hold yet: read whole. */
+  nodeIds: Set<string>;
   removals: StructureRemovals;
 }
 
 /** What a set of changes asks to re-read, and which removals it reports. */
 export function planStructureRead(changes: readonly WorkspaceStructureChange[]): StructureReadPlan {
   const workspaceIds = new Set<string>();
+  const nodeIds = new Set<string>();
   const removedWorkspaces = new Set<string>();
   const removedTrees = new Set<string>();
   const removedNodes = new Set<string>();
   for (const change of changes) {
     workspaceIds.add(change.workspaceId);
     if (change.fromWorkspaceId) workspaceIds.add(change.fromWorkspaceId);
+    if (change.nodeId && change.op !== 'purged') nodeIds.add(change.nodeId);
     if (change.entity === 'workspace' && change.op === 'purged') removedWorkspaces.add(change.workspaceId);
     if (change.entity === 'tree' && (change.op === 'deleted' || change.op === 'purged') && change.treeId) removedTrees.add(change.treeId);
     if (change.entity === 'node' && change.op === 'purged' && change.nodeId) removedNodes.add(change.nodeId);
   }
   return {
     workspaceIds,
+    nodeIds,
     removals: { workspaceIds: removedWorkspaces, treeIds: removedTrees, nodeIds: removedNodes },
   };
 }

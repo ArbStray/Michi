@@ -113,6 +113,18 @@ describe('Agent Run REST routes', () => {
     assert.deepEqual([watch.response.status, watch.body], [500, { error: 'Internal server error' }]);
   });
 
+  test('a list says when it was taken, and passes on what a later one asks for by that time', async () => {
+    const queries: unknown[] = [];
+    await start({ list: (_owner, query) => { queries.push(query); return []; } });
+    const before = Date.now();
+    const first = await request('GET', '/agent-runs?workspaceId=ws-a');
+    const { listedAt } = first.body as { listedAt: number };
+    assert.ok(listedAt >= before && listedAt <= Date.now());
+    await request('GET', `/agent-runs?workspaceId=ws-a&changedSince=${listedAt}&lean=1`);
+    assert.deepEqual(queries, [{ version: 1, workspaceId: 'ws-a' }, { version: 1, workspaceId: 'ws-a', changedSince: listedAt, lean: true }]);
+    assert.equal((await request('GET', '/agent-runs?workspaceId=ws-a&changedSince=soon')).response.status, 400);
+  });
+
   test('answers a refused execution environment with its reason', async () => {
     await start({ spawn: async () => { throw new ExecutionEnvironmentError('git_required', 'workspace is not a Git repository'); } });
 

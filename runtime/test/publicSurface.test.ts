@@ -90,7 +90,7 @@ const valueNames = (entry: object) => Object.keys(entry).filter((name) => name !
 describe('public surface', () => {
   it('the root entry exports the contract and core', () => {
     assert.deepEqual(valueNames(root), [
-      'AGENT_RUN_TOOL_NAMES', 'ApprovalCoordinator', 'CHAT_APPROVAL_OPTION_IDS', 'DEFAULT_HEADLESS_DRIVER_MESSAGES',
+      'AGENT_RUN_TOOL_NAMES', 'ApprovalCoordinator', 'CHAT_APPROVAL_OPTION_IDS', 'CR_WAKE_EVENT_KINDS', 'DEFAULT_HEADLESS_DRIVER_MESSAGES',
       'FileRuntimeCatalogCache', 'HISTORY_STUB_MAX_ENTRIES', 'HISTORY_STUB_TTL_MS', 'MULTI_MODEL_PHASES', 'MULTI_MODEL_STEP_STATUSES',
       'MULTI_MODEL_SYNTHESIS_STATUSES', 'NativeResumeFailedError',
       'NativeResumeUnavailableError', 'RUNTIME_CONTRACT_VERSION', 'RUNTIME_OPTION_FIELDS', 'RUN_EXTERNAL_TOOL_NAMES', 'ReportedRuntimeError', 'RuntimeHostConfigError',

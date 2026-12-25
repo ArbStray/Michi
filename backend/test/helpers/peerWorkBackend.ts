@@ -1,5 +1,8 @@
 // Two-backend P2 fixture: real HTTP, database, Run coordinator and scheduler; only the runtime is stubbed.
 import express from 'express';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
 import { AgentPolicyCategory, AgentPolicyDecision, type ResultBundleV1 } from 'michi-shared';
 import { initDb, getDb } from '../../src/services/db';
 import { getWorkspace } from '../../src/services/dbRepository';
@@ -17,9 +20,24 @@ import { ScheduledJobEventBus } from '../../src/services/scheduledJobs/events';
 import { configureScheduledJobTools } from '../../src/agents/scheduledJobTools';
 import { writeDelegationPolicy } from '../../src/services/delegationPolicies';
 import { LOCAL_AGENT_OWNER_ID } from '../../src/services/agentOwner';
+import { updateCrossMachineSettings } from '../../src/services/crossMachine/settings';
 
 initDb();
+updateCrossMachineSettings(true);
 getDb().prepare("INSERT INTO workspaces (id,name,settings,created_at,updated_at) VALUES ('ws-target','Target',NULL,1,1)").run();
+for (const id of ['ws-git', 'ws-folder']) {
+  const cwd = path.join(process.env.MICHI_DATA_DIR!, id);
+  fs.mkdirSync(cwd, { recursive: true });
+  if (id === 'ws-git') execFileSync('git', ['init', '--quiet', cwd]);
+  getDb().prepare('INSERT INTO workspaces (id,name,cwd,created_at,updated_at) VALUES (?,?,?,1,1)').run(id, id, cwd);
+  writeDelegationPolicy(LOCAL_AGENT_OWNER_ID, { scope: 'workspace', workspaceId: id }, {
+    profiles: { test: { runtimeId: 'test' } }, rules: [
+      { taskClass: 'work', profile: 'test', access: 'full' },
+      { taskClass: 'review', profile: 'test', access: 'read' },
+      { taskClass: 'scoped', profile: 'test', access: 'folder', writable: ['docs'] },
+    ],
+  }, null);
+}
 const policy = { ...DEFAULT_PLATFORM_POLICY, categories: Object.fromEntries(Object.values(AgentPolicyCategory).map(key => [key, AgentPolicyDecision.Allow])) };
 const completions = new Map<string, (outcome: AgentRunExecutionOutcome) => void>();
 const executor: AgentRunExecutor = {

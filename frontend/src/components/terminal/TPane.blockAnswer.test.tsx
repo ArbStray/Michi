@@ -68,7 +68,7 @@ vi.mock('../../state/chatStore', async () => {
 vi.mock('../../state/prefs', async () => ({
   ...await vi.importActual<any>('../../state/prefs'),
   usePrefs: () => ({ prefs: { fontFamily: 'sans', showThoughts: false, terminalPalette: 'michi', terminalDensity: 'compact',
-    paneRules: true, focusDim: 0, quoteMaxLines: 2 } }),
+    focusDim: 0, quoteMaxLines: 2 } }),
 }));
 vi.mock('../MentionEditor', () => ({
   default: React.forwardRef(function MentionEditorStub(_props: any, ref: any) {
@@ -117,7 +117,7 @@ describe('TPane / a card’s answer', () => {
     });
     // It goes once the answer is stored.
     await expect(meta!.sendAfter).resolves.toBe(true);
-    expect(within(screen.getByRole('group', { name: 'Which day?' })).getByText(/^Submitted ·/)).toBeTruthy();
+    expect(within(screen.getByRole('group', { name: 'Which day?' })).getByText('Submitted')).toBeTruthy();
     // The store refuses it (another send to the thread still preparing): it comes back to its card, not the composer.
     await act(async () => meta!.onRejected!());
     expect(screen.getByRole('alert').textContent).toBe('Couldn’t send. Your answer is saved.');

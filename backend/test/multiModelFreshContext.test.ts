@@ -117,15 +117,14 @@ describe('fresh multi-model branches and fork cuts', () => {
   });
 
   test('ensure-session rebuilds a fork branch with its cut, not the parent tail', async () => {
-    const opts = await ensure('fork');
-    assert.equal(opts.parentChatId, undefined);
-    const inherited = (opts.mergeContexts ?? []).find((context) => context.includes('Inherited branch transcript'));
-    assert.ok(inherited, 'the boundary prefix is a merge context');
-    assert.match(inherited, /Parent question/);
-    assert.doesNotMatch(inherited, /Parent later answer/);
-
-    const plain = await ensure('plain');
-    assert.equal(plain.parentChatId, 'parent', 'ordinary branches keep the previous behavior');
+    // An ordinary branch is cut the same way.
+    for (const id of ['fork', 'plain']) {
+      const opts = await ensure(id);
+      assert.ok(opts.branchContext || opts.parentChatId === undefined, 'the runtime cannot append the live parent');
+      const inherited = [...(opts.mergeContexts ?? []), ...(opts.branchContext?.messages.map((message) => message.content) ?? [])].join('\n');
+      assert.match(inherited, /Parent question/);
+      assert.doesNotMatch(inherited, /Parent later answer/);
+    }
   });
 
   test('a runtime switch rebuilds a fresh branch without its parent and a fork branch with its cut', async () => {
@@ -153,14 +152,18 @@ describe('fresh multi-model branches and fork cuts', () => {
 
     const fork = await load('fork');
     assert.equal(fork.parentChatId, undefined);
-    assert.deepEqual(fork.branchContext?.messages.map((message) => message.content), ['Parent question']);
+    assert.equal(fork.branchContext, undefined);
+    assert.match((fork.mergeContexts ?? []).join('\n'), /Parent question/);
+    assert.doesNotMatch((fork.mergeContexts ?? []).join('\n'), /Parent later answer/);
     assert.deepEqual(fork.replayHistory?.map(row => row.content), ['fork own message', 'fork own reply']);
 
     const plain = await load('plain');
-    assert.equal(plain.parentChatId, 'parent', 'ordinary branches keep the previous behavior');
+    assert.equal(plain.parentChatId, undefined);
+    assert.match((plain.mergeContexts ?? []).join('\n'), /Parent question/);
+    assert.doesNotMatch((plain.mergeContexts ?? []).join('\n'), /Parent later answer/);
   });
 
-  test('restoreParentSession prepends the cut for fork branches only', async () => {
+  test('restoreParentSession prepends the cut for every branch but a fresh one', async () => {
     await manager.ensureParentSession({ ownerUserId: 'local-user', workspaceId: 'ws', nodeId: 'fork' });
     const fork = opened.at(-1)!;
     assert.match(fork.mergeContexts?.[0] ?? '', /Inherited branch transcript[\s\S]*Parent question/);
@@ -168,7 +171,8 @@ describe('fresh multi-model branches and fork cuts', () => {
     await manager.ensureParentSession({ ownerUserId: 'local-user', workspaceId: 'ws', nodeId: 'fresh' });
     assert.ok(!(opened.at(-1)!.mergeContexts ?? []).some((context) => context.includes('Parent question')));
     await manager.ensureParentSession({ ownerUserId: 'local-user', workspaceId: 'ws', nodeId: 'plain' });
-    assert.ok(!(opened.at(-1)!.mergeContexts ?? []).some((context) => context.includes('Inherited branch transcript')));
+    assert.match(opened.at(-1)!.mergeContexts?.[0] ?? '', /Inherited branch transcript[\s\S]*Parent question/);
+    assert.doesNotMatch(opened.at(-1)!.mergeContexts?.[0] ?? '', /Parent later answer/);
   });
 
   test("sessionPlanSnapshot of a fresh branch is its own plan or none, never the caller's", () => {

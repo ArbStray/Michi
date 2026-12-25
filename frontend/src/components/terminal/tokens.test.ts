@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ACCENT_HUES, DARK_PALETTES, PALETTES, cssVarsFor, dangerTextFor } from './tokens';
+import { ACCENT_HUES, BUBBLE_LIFT_ALPHA, DARK_PALETTES, PALETTES, cssVarsFor, dangerTextFor } from './tokens';
 import { MANAGE_LINK_TYPE, manageFileType } from './manage/tokens';
 
 /** A six-digit hex colour, or the sRGB channels (0–255) of a blend. */
@@ -33,6 +33,40 @@ describe('cssVarsFor — scrim', () => {
       expect(scrim).toBe(DARK_PALETTES.has(palette)
         ? 'color-mix(in srgb, black 42%, transparent)'
         : `color-mix(in srgb, ${PALETTES[palette].fg} 20%, transparent)`);
+    }
+  });
+});
+
+describe('cssVarsFor — what I said, on the desktop', () => {
+  it('is the card’s ground over the palette’s surface, and see-through so it sinks with an unfocused pane', () => {
+    const hex = (colour: string) => [1, 3, 5].map((at) => parseInt(colour.slice(at, at + 2), 16));
+    for (const palette of Object.keys(PALETTES) as Array<keyof typeof PALETTES>) {
+      const bubble = cssVarsFor(palette, PALETTES[palette].accent)['--term-user-bubble-alt'];
+      const [, r, g, b, alpha] = /^rgba\((\d+), (\d+), (\d+), ([\d.]+)\)$/.exec(bubble) ?? [];
+      expect(Number(alpha), palette).toBe(BUBBLE_LIFT_ALPHA);
+      const over = (ground: number[]) => [r, g, b].map((ink, i) => Math.round(Number(ink) * BUBBLE_LIFT_ALPHA + ground[i] * (1 - BUBBLE_LIFT_ALPHA)));
+      // On a focused pane it is --term-alt, the ground a card has (owner 2026-12-23).
+      expect(over(hex(PALETTES[palette].surface)), palette).toEqual(hex(PALETTES[palette].alt));
+      // On a pane sunk all the way (owner 2026-11-17) it is still a step from the pane, on the side it was on.
+      const sunk = hex(DARK_PALETTES.has(palette) ? PALETTES[palette].bgDeep : PALETTES[palette].alt2);
+      const step = over(sunk).map((channel, i) => channel - sunk[i]);
+      expect(step.every((d) => (DARK_PALETTES.has(palette) ? d > 0 : d < 0)), `${palette} ${step}`).toBe(true);
+    }
+  });
+});
+
+describe('cssVarsFor — the frame’s line', () => {
+  it('is the palette’s line at 54% over its surface, a plain colour that reads the same on any ground', () => {
+    const lines = Object.fromEntries((Object.keys(PALETTES) as Array<keyof typeof PALETTES>)
+      .map((palette) => [palette, cssVarsFor(palette, PALETTES[palette].accent)['--term-pane-line']]));
+    // No var() and no color-mix(): inside the docked Michi panel --term-line and --term-surface are a dialog's
+    // (index.css .ui-raised-grounds), and a value worked out there would differ from the line between panes.
+    expect(lines).toEqual({
+      bone: '#eae7df', slate: '#e6e8ec', white: '#efefef', monokai: '#3c3c34', gruvbox: '#46413e', black: '#1f1f1f',
+    });
+    for (const palette of Object.keys(PALETTES) as Array<keyof typeof PALETTES>) {
+      expect(lines[palette]).not.toBe(PALETTES[palette].surface);
+      expect(lines[palette]).not.toBe(PALETTES[palette].line);
     }
   });
 });
@@ -146,8 +180,8 @@ describe.each(Object.entries(PALETTES))('%s palette readability', (name, p) => {
     expect(apartForEveryone(mark, p.run)).toBeGreaterThanOrEqual(8);
   });
 
-  it('reads the primary button ink (the surface) on its accent fill', () => {
-    // .ui-btn--primary / .t-action-btn.is-primary: Send and every text Button.
+  it('reads the accent button ink (the surface) on its accent fill', () => {
+    // Counts, an on switch, a tick; and .ui-btn--primary / .t-action-btn.is-primary on the phone layout.
     expect(contrastRatio(p.surface, p.accent)).toBeGreaterThanOrEqual(4.5);
   });
 
@@ -277,6 +311,59 @@ describe('the filled danger button', () => {
 });
 
 describe('the primary button', () => {
+  // Owner 2026-12-23: the text colour under the page colour, in every palette; the accent is left to states.
+  const names = Object.keys(PALETTES) as Array<keyof typeof PALETTES>;
+  const button = (palette: keyof typeof PALETTES, accent: string) => {
+    const vars = cssVarsFor(palette, accent);
+    return { bg: vars['--term-primary-btn-bg'], fg: vars['--term-primary-btn-fg'], hover: vars['--term-primary-btn-hover'] };
+  };
+
+  it.each(names)('fills %s’s with its text colour under its page colour', (name) => {
+    const p = PALETTES[name];
+    expect(button(name, p.accent)).toMatchObject({ bg: p.fg, fg: p.bg });
+  });
+
+  it('reads its ink at 4.5:1 on its fill and on its hover fill, in every palette', () => {
+    for (const name of names) {
+      const { bg, fg, hover } = button(name, PALETTES[name].accent);
+      expect(contrastRatio(fg, bg), name).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(fg, hover), `${name}, hovered`).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it('hovers to a fill a step toward its ink: one that shows against the fill at rest', () => {
+    for (const name of names) {
+      const { bg, fg, hover } = button(name, PALETTES[name].accent);
+      expect(hover, name).not.toBe(bg);
+      // The 12% step of the accent and danger buttons, rounded to a plain colour.
+      expect(hover, name).toBe(mixSrgb(bg, fg, 0.88));
+      // Toward the ink, so the ink reads a little less on it than at rest, and the two fills tell apart.
+      expect(contrastRatio(fg, hover), name).toBeLessThan(contrastRatio(fg, bg));
+      expect(contrastRatio(hover, bg), name).toBeGreaterThanOrEqual(1.2);
+    }
+  });
+
+  it('is written as plain colours: a dialog and the docked panel restate the grounds, and the button is the same there', () => {
+    for (const name of names) {
+      for (const value of Object.values(button(name, PALETTES[name].accent))) {
+        expect(value, name).toMatch(/^#[0-9a-f]{6}$/);
+        expect(value).not.toMatch(/var\(|color-mix\(/);
+      }
+    }
+  });
+
+  it('does not change with the picked accent', () => {
+    for (const name of names) {
+      const own = button(name, PALETTES[name].accent);
+      expect(own.bg, name).toBe(PALETTES[name].fg);
+      for (const [hue] of ACCENT_HUES) expect(button(name, hue), `${hue} in ${name}`).toEqual(own);
+    }
+  });
+});
+
+describe('the accent button', () => {
+  // An accent fill that carries ink: counts, an on switch, a tick, Mantine's filled primary, and the
+  // primary button on the phone layout (index.css). The desktop's primary button is the block above.
   /** The sRGB channels, unrounded, of a `#hex` or of a `color-mix(in srgb, A N%, #b)` whose A is either. */
   function channelsOf(color: string): number[] {
     const mix = color.match(/^color-mix\(in srgb, (.+) (\d+)%, (#[0-9a-f]{6})\)$/i);

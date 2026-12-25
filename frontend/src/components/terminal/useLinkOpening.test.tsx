@@ -5,6 +5,7 @@ import { useLinkOpening } from './useLinkOpening';
 import { openPreferredUrl } from '../../services/openUrl';
 import { backendEntityId } from '../../config/backendIdentity';
 import { markRemoteFirstPaint, resetRemoteFirstPaint } from '../../state/remoteFirstPaint';
+import { openUiCommandFeed } from '../../state/uiCommandFeed';
 
 const mocks = vi.hoisted(() => ({
   openBrowserPane: vi.fn(), openExternal: vi.fn(), browserCreate: vi.fn(),
@@ -152,5 +153,72 @@ describe('preferred link opening', () => {
       resetRemoteFirstPaint();
       vi.useRealTimers();
     }
+  });
+  describe('while the background feed says when a command waits', () => {
+    const claims = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith('/ui-commands/claim')).length;
+    const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    let feed: ReturnType<typeof openUiCommandFeed>;
+    beforeEach(() => { vi.useFakeTimers(); feed = openUiCommandFeed('local'); });
+    afterEach(() => { feed.close(); vi.useRealTimers(); });
+
+    it('claims at once for each frame and otherwise asks four times a minute, not thirty', async () => {
+      await act(async () => { render(<Harness />); });
+      await act(async () => { feed.waiting(); });
+      const opened = claims();
+      await wait(60_000);
+      expect(claims() - opened).toBeLessThanOrEqual(4);
+      const before = claims();
+      await act(async () => { feed.waiting(); });
+      expect(claims()).toBe(before + 1);
+      // Another connection's command is not this workspace's.
+      const other = openUiCommandFeed('conn-r');
+      await act(async () => { other.waiting(); });
+      other.close();
+      expect(claims()).toBe(before + 1);
+    });
+
+    it('takes every waiting command without a pause between them', async () => {
+      mocks.prefs.linkOpenTarget = 'external';
+      await act(async () => { render(<Harness />); });
+      await act(async () => { feed.waiting(); });
+      const queue = ['a', 'b', 'c'].map((name) => ({ kind: 'open_url', id: name, url: `https://example.com/${name}`, expiresAt: Date.now() + 30_000 }));
+      vi.mocked(fetch).mockImplementation(async () => respond({ request: queue.shift() ?? null }));
+      await act(async () => { feed.waiting(); feed.waiting(); feed.waiting(); });
+      await wait(100);
+      expect(mocks.openExternal.mock.calls.map(([url]) => url)).toEqual(['a', 'b', 'c'].map((name) => `https://example.com/${name}`));
+    });
+
+    it('goes back to the two-second poll when the feed ends or a claim fails', async () => {
+      await act(async () => { render(<Harness />); });
+      await act(async () => { feed.waiting(); });
+      vi.mocked(fetch).mockRejectedValueOnce(new Error('offline'));
+      await act(async () => { feed.waiting(); });
+      let before = claims();
+      await wait(2_000);
+      expect(claims(), 'a failed claim is tried again soon').toBe(before + 1);
+      before = claims();
+      await act(async () => { feed.close(); });
+      expect(claims(), 'claims at once: a frame may have been lost with the feed').toBe(before + 1);
+      await wait(10_000);
+      expect(claims()).toBe(before + 6);
+    });
+
+    it('claims as a hidden window comes back into view', async () => {
+      await act(async () => { render(<Harness />); });
+      await act(async () => { feed.waiting(); });
+      const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+      try {
+        let before = claims();
+        await act(async () => { feed.waiting(); });
+        await wait(30_000);
+        expect(claims(), 'a hidden window claims nothing').toBe(before);
+        before = claims();
+        visibility.mockReturnValue('visible');
+        await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+        expect(claims()).toBe(before + 1);
+      } finally {
+        visibility.mockRestore();
+      }
+    });
   });
 });

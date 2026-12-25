@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { test } from 'node:test';
-import { WORKSPACE_STRUCTURE_CHANGED_EVENT } from 'michi-shared';
+import { UI_COMMAND_WAITING_EVENT, WORKSPACE_STRUCTURE_CHANGED_EVENT } from 'michi-shared';
 import { chatHub } from '../src/agents/chatHub';
 import { setupMichiRoutes } from '../src/routes/michi';
 import type { ChatManager } from '../src/services/chatManager';
 import { recordStructureChange, structureEvents } from '../src/services/structureEvents';
+import { urlOpenRequests } from '../src/services/urlOpenRequests';
 
 type Handler = (req: unknown, res: unknown) => void;
 
@@ -38,7 +39,8 @@ function fakeSseResponse() {
   const structureFrames = () => writes
     .filter((frame) => frame.startsWith(`event: ${WORKSPACE_STRUCTURE_CHANGED_EVENT}\n`))
     .map((frame) => JSON.parse(frame.split('\ndata: ')[1]));
-  return { res, structureFrames };
+  const uiCommandFrames = () => writes.filter((frame) => frame === `event: ${UI_COMMAND_WAITING_EVENT}\ndata: {}\n\n`).length;
+  return { res, structureFrames, uiCommandFrames };
 }
 
 test('the background feed carries structure frames for its owner until the client goes away', async (t) => {
@@ -89,4 +91,22 @@ test('a desktop feed is unscoped and refuses nothing', async (t) => {
   const frames = structureFrames();
   assert.deepEqual(frames.map((frame) => frame.changes.length), [0, 1]);
   res.emit('close');
+});
+
+test('the background feed says at once that it announces UI commands, then once for each of its owner\'s', async (t) => {
+  const previousCloud = process.env.MICHI_CLOUD;
+  process.env.MICHI_CLOUD = '1';
+  t.mock.method(chatHub, 'subscribeBackground', () => () => {});
+  t.after(() => { if (previousCloud === undefined) delete process.env.MICHI_CLOUD; else process.env.MICHI_CLOUD = previousCloud; });
+  const { res, uiCommandFrames } = fakeSseResponse();
+  backgroundSubscribeHandler()({ body: { cursors: {} }, user: { id: 'alice' }, headers: {} }, res);
+  assert.equal(uiCommandFrames(), 1);
+  const open = (ownerUserId: string) => urlOpenRequests.enqueue({ workspaceId: 'ws', treeId: null, ownerUserId }, 'https://example.com');
+  open('bob');
+  assert.equal(uiCommandFrames(), 1, 'another owner\'s command never reaches this feed');
+  open('alice');
+  assert.equal(uiCommandFrames(), 2);
+  res.emit('close');
+  open('alice');
+  assert.equal(uiCommandFrames(), 2, 'a closed feed is detached');
 });

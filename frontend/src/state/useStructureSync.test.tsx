@@ -1,6 +1,6 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { WorkspaceStructureChange, WorkspaceStructureChangedEvent, WorkspaceStructureCursor } from 'michi-shared';
+import { MAX_OUTLINE_WHOLE_NODES, type WorkspaceStructureChange, type WorkspaceStructureChangedEvent, type WorkspaceStructureCursor } from 'michi-shared';
 import type { ChatNodeState, Project } from './chatTypes';
 import type { StructureEditGuards } from './structureMerge';
 
@@ -104,7 +104,7 @@ describe('useStructureSync', () => {
     expect(mocks.fetchWorkspaceStructure).not.toHaveBeenCalled(); // still debouncing
     await settle(30);
     expect(mocks.fetchWorkspaceStructure).toHaveBeenCalledTimes(1);
-    expect(mocks.fetchWorkspaceStructure).toHaveBeenCalledWith('ws-1');
+    expect(mocks.fetchWorkspaceStructure).toHaveBeenCalledWith('ws-1', undefined, []);
     const project = deps.projectsRef.current[0];
     expect(project.name).toBe('Renamed');
     expect(project.trees.map((tree) => tree.id)).toEqual(['t1', 't2', 't3']);
@@ -117,6 +117,50 @@ describe('useStructureSync', () => {
     expect(deps.prunePaneIds).not.toHaveBeenCalled();
   });
 
+  it('names the threads a change is about, and reads whole a workspace it does not hold or one that brought another thread', async () => {
+    const { deps, send } = harness(raw('ws-1', [['t1', 'n1'], ['t2', 'n2']]));
+    send(frame(5));
+    const whole = raw('ws-1', [['t1', 'n1'], ['t2', 'n2'], ['t3', 'n3'], ['t4', 'n4']]);
+    const outline = (named: string[]) => ({
+      ...whole,
+      nodes: whole.nodes.filter((node) => named.includes(node.id)),
+      nodeOutlines: whole.nodes.filter((node) => !named.includes(node.id)).map(({ id, tree_id, created_at }) => ({ id, tree_id, created_at })),
+    });
+    mocks.fetchWorkspaceStructure.mockImplementation(async (id: string, _signal: unknown, named?: string[]) =>
+      id === 'ws-2' ? raw('ws-2', [['t9', 'n9']]) : named ? outline(named) : whole);
+    send(frame(6, [
+      { entity: 'node', op: 'created', workspaceId: 'ws-1', treeId: 't3', nodeId: 'n3' },
+      { entity: 'node', op: 'created', workspaceId: 'ws-2', treeId: 't9', nodeId: 'n9' },
+    ]));
+    await settle();
+    // n4 came without being named: nothing of the first read is applied.
+    expect(mocks.fetchWorkspaceStructure.mock.calls).toEqual([
+      ['ws-1', undefined, ['n3', 'n9']], ['ws-2', undefined, undefined],
+      ['ws-1', undefined, undefined], ['ws-2', undefined, undefined],
+    ]);
+    expect(deps.setProjects).toHaveBeenCalledTimes(1);
+    expect(deps.projectsRef.current.map((project) => project.chatIds)).toEqual([['n1', 'n2', 'n3', 'n4'], ['n9']]);
+
+    mocks.fetchWorkspaceStructure.mockClear();
+    send(frame(7, [
+      { entity: 'node', op: 'renamed', workspaceId: 'ws-1', nodeId: 'n4' },
+      { entity: 'node', op: 'purged', workspaceId: 'ws-1', nodeId: 'n3' },
+    ]));
+    await settle();
+    expect(mocks.fetchWorkspaceStructure.mock.calls).toEqual([['ws-1', undefined, ['n4']]]);
+  });
+
+  it('reads whole when a change names more threads than an outline read takes', async () => {
+    const { send } = harness(raw('ws-1', [['t1', 'n1']]));
+    send(frame(5));
+    mocks.fetchWorkspaceStructure.mockResolvedValue(raw('ws-1', [['t1', 'n1']]));
+    send(frame(6, Array.from({ length: MAX_OUTLINE_WHOLE_NODES + 1 }, (_, index): WorkspaceStructureChange => ({
+      entity: 'node', op: 'renamed', workspaceId: 'ws-1', nodeId: `n${index}`,
+    }))));
+    await settle();
+    expect(mocks.fetchWorkspaceStructure.mock.calls).toEqual([['ws-1', undefined, undefined]]);
+  });
+
   it('re-reads when the persistence layer asks, dropping a reported removal only where the backend lacks it', async () => {
     // t-local was made here and its write discarded; t1 is reported too but the backend has it.
     const { deps } = harness(raw('ws-1', [['t1', 'n1'], ['t-local', 'n-local']]));
@@ -127,7 +171,7 @@ describe('useStructureSync', () => {
       { entity: 'tree', op: 'deleted', workspaceId: 'ws-1', treeId: 't1' },
     ] }));
     await settle();
-    expect(mocks.fetchWorkspaceStructure).toHaveBeenCalledWith('ws-1');
+    expect(mocks.fetchWorkspaceStructure).toHaveBeenCalledWith('ws-1', undefined, []);
     const project = deps.projectsRef.current[0];
     expect(project.name).toBe('Backend name');
     expect(project.trees.map((tree) => tree.id)).toEqual(['t1']);

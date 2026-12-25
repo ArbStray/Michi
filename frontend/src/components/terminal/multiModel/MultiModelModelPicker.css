@@ -2,12 +2,10 @@
    (PopoverSurface, .michi-menu) under the row that opened it, in the in-chat
    card or the Background work drawer's card. Its options are menu rows
    (.ui-menu-item): the runtime's avatar, the model, its status at the end. */
-/* A runtime's heading is a group heading (TK-15); its providers' sit under it. */
+/* A runtime's heading is a group heading (a small heading, index.css .t-small-heading's values); its providers' sit under it. */
 .mm-picker .mm-picker__runtime {
   font-size: var(--fs-xs);
   font-weight: 500;
-  text-transform: uppercase;
-  letter-spacing: var(--ls-caps-wide);
 }
 .mm-picker .mm-picker__provider {
   padding-top: 2px;

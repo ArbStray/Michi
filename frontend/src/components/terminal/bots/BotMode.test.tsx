@@ -12,7 +12,7 @@ const A = task('a');
 const B = task('b');
 const C = task('c');
 
-const LAYOUT: BotModeLayout = { widthMode: 'half', defaultPaneWidth: 600, reduceMotion: false, paneRules: true };
+const LAYOUT: BotModeLayout = { widthMode: 'half', defaultPaneWidth: 600, reduceMotion: false };
 
 /** Stand-ins for what the other lanes fill: each says what it was asked to show. */
 const slots: BotModeSlots = {

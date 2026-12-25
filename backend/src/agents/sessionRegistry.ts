@@ -91,13 +91,13 @@ class HistoryStubSession implements AgentSession {
     public readonly currentModelId = null;
     private readonly history: ChatMessage[];
 
-    constructor(public readonly id: string, history: ChatMessage[], parentChatId?: string) {
+    constructor(public readonly id: string, history: ChatMessage[], parentChatId?: string, private readonly pending?: string) {
         this.history = history;
         this.parentChatId = parentChatId;
     }
 
     getHistory(): ChatMessage[] { return this.history; }
-    getPendingAssistant(): string | undefined { return undefined; }
+    getPendingAssistant(): string | undefined { return this.pending; }
     async *send(_text: string): AsyncIterableIterator<NormalizedEvent> {
         throw new Error("HistoryStubSession is read-only");
     }
@@ -140,29 +140,32 @@ export function configureHistoryStubView(view: HistoryStubView | null): void {
  * registry from SQLite as a read-only stub. This ensures ancestor preamble
  * stitching works even after a backend restart when sessions are no longer live.
  *
- * Safe to call repeatedly — already-registered sessions are skipped.
+ * Safe to call repeatedly — live sessions stay registered while their durable chain is loaded.
  */
-export function ensureAncestorChainLoaded(chatId: string): void {
+export function ensureAncestorChainLoaded(chatId: string, ownerUserId?: string | null): void {
     // Sweep before loading so the chain assembled below remains intact for the
     // runtime's immediately-following getAncestors() call.
     evictHistoryStubs();
+    const userId = process.env.MICHI_CLOUD === '1' ? ownerUserId ?? sessions().peek(chatId)?.ownerUserId ?? undefined : undefined;
     const visited = new Set<string>();
     let cursor: string | undefined = chatId;
     while (cursor && !visited.has(cursor)) {
         visited.add(cursor);
         const existing = sessions().get(cursor);
-        if (existing) {
-            cursor = existing.parentChatId;
-            continue;
-        }
         try {
             const store = getRuntimeDeps().historyStore;
             const node = store.getNode(cursor);
-            if (!node) break;
-            const history = stubView(store.listMessages(cursor));
-            // A fresh multi-model branch never had its parent's conversation: the chain ends at it.
+            if (!node) {
+                cursor = existing?.parentChatId;
+                continue;
+            }
+            if (process.env.MICHI_CLOUD === '1' && (!userId || !node.workspace_id || !store.getWorkspace(node.workspace_id, userId))) break;
+            // Durable topology also applies to live, natively restored sessions.
             const parentChatId = node.fresh_context === 1 ? undefined : node.parent_node_id ?? undefined;
-            sessions().insertStub(new HistoryStubSession(cursor, history, parentChatId), interactiveOwner(cursor));
+            if (!existing) {
+                const history = stubView(store.listMessages(cursor, userId));
+                sessions().insertStub(new HistoryStubSession(cursor, history, parentChatId), interactiveOwner(cursor));
+            }
             cursor = parentChatId;
         } catch (err) {
             console.warn(`[sessionRegistry] ensureAncestorChainLoaded: failed loading ${cursor}:`, err);
@@ -239,23 +242,50 @@ export function dropSessionForOwner(sessionId: string, owner: RuntimeSessionOwne
 }
 
 /**
- * Walk parentChatId chain from root to immediate parent. Stops at missing
- * (evicted) ancestors. Returns oldest-first so callers building a transcript
- * can iterate naturally. Detects cycles via a visited set.
+ * Read durable ancestor history oldest-first, cut at each child's saved fork.
+ * includeSelf lets a new child's runtime read its parent through the same view.
+ * Live sessions stay registered; only their eligible pending text is borrowed.
  */
-export function getAncestors(chatId: string): AgentSession[] {
+export function getAncestors(chatId: string, includeSelf = false, ownerUserId?: string | null): AgentSession[] {
     const out: AgentSession[] = [];
     const visited = new Set<string>();
-    let cursor: string | undefined = sessions().get(chatId)?.parentChatId;
+    let store: ReturnType<typeof getRuntimeDeps>['historyStore'] | undefined;
+    try { store = getRuntimeDeps().historyStore; } catch { /* Hosts without durable history use live sessions. */ }
+    const userId = process.env.MICHI_CLOUD === '1' ? ownerUserId ?? sessions().peek(chatId)?.ownerUserId ?? undefined : undefined;
+    let childId = chatId;
+    const node = store?.getNode(chatId);
+    let cursor = includeSelf ? chatId : node
+        ? node.fresh_context === 1 ? undefined : node.parent_node_id ?? undefined
+        : sessions().get(chatId)?.parentChatId;
     while (cursor && !visited.has(cursor)) {
         visited.add(cursor);
         const session = sessions().get(cursor);
-        if (!session) break;
-        out.unshift(session);
-        cursor = session.parentChatId;
+        const current = store?.getNode(cursor);
+        if (current && store) {
+            if (process.env.MICHI_CLOUD === '1' && (!userId || !current.workspace_id || !store.getWorkspace(current.workspace_id, userId))) break;
+            let boundaryRows: ReturnType<NonNullable<typeof store.getBranchHistory>>;
+            try {
+                boundaryRows = childId === cursor ? undefined : store.getBranchHistory?.(childId, cursor, userId);
+            } catch (err) {
+                // The saved cut is gone: inherit nothing from here up rather than text past the fork.
+                console.warn(`[sessionRegistry] getAncestors: no branch cut from ${cursor} to ${childId}:`, err);
+                break;
+            }
+            const history = stubView(boundaryRows ?? store.listMessages(cursor, userId));
+            const parentChatId = current.fresh_context === 1 ? undefined : current.parent_node_id ?? undefined;
+            // A saved cut cannot include text still being produced after that cut.
+            const pendingSession = userId ? sessions().getForUser(cursor, userId) : session;
+            const pending = boundaryRows === undefined ? pendingSession?.getPendingAssistant() : undefined;
+            out.unshift(new HistoryStubSession(cursor, history, parentChatId, pending));
+            childId = cursor;
+            cursor = parentChatId;
+        } else {
+            if (store || !session) break;
+            out.unshift(session);
+            childId = cursor;
+            cursor = session.parentChatId;
+        }
     }
-    // `out` owns references to the complete chain now, so enforcing the hard
-    // resident-stub cap cannot truncate the caller's current transcript.
     evictHistoryStubs();
     return out;
 }

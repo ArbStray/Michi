@@ -1,4 +1,5 @@
-import { getDb } from '../db';
+import { NODE_OUTLINE_COLUMNS, type NodeOutlineColumn } from 'michi-shared';
+import { getDb, prepareCached } from '../db';
 import { recordNodeRowChange } from '../structureEvents';
 import { isNodeTombstoned, isWorkspaceTombstoned } from './tombstones';
 import { inheritedMemoryMode } from '../memory/temporaryChat';
@@ -115,9 +116,38 @@ export function listNodes(workspaceId: string, userId?: string): NodeRow[] {
     .all(workspaceId) as unknown as NodeRow[];
 }
 
+/** One tree's nodes, or one node of it: listNodes' scope, read without the workspace's other rows. */
+export function listTreeNodes(workspaceId: string, treeId: string, userId?: string, nodeId?: string): NodeRow[] {
+  const owner = process.env.MICHI_CLOUD === '1' && userId !== undefined ? userId : null;
+  return prepareCached(
+    `SELECT * FROM nodes WHERE workspace_id = ? AND tree_id = ? AND purged_at IS NULL${nodeId ? ' AND id = ?' : ''}${
+      owner === null ? '' : ' AND EXISTS (SELECT 1 FROM workspaces w WHERE w.id = nodes.workspace_id AND w.owner_user_id = ?)'}`,
+  ).all(workspaceId, treeId, ...(nodeId ? [nodeId] : []), ...(owner === null ? [] : [owner])) as unknown as NodeRow[];
+}
+
+/** A thread as an outline read sends it: NODE_OUTLINE_COLUMNS, those that hold no value left out. */
+export type NodeOutlineRow = Pick<NodeRow, 'id'> & Partial<Pick<NodeRow, Exclude<NodeOutlineColumn, 'id'>>>;
+
+/** listNodes, as outlines (shared/nodeOutline). */
+export function listNodeOutlines(workspaceId: string, userId?: string): NodeOutlineRow[] {
+  const columns = NODE_OUTLINE_COLUMNS.map((column) => `n.${column}`).join(', ');
+  const rows = (process.env.MICHI_CLOUD === '1' && userId !== undefined
+    ? getDb().prepare(
+      `SELECT ${columns} FROM nodes n JOIN workspaces w ON n.workspace_id = w.id
+       WHERE n.workspace_id = ? AND w.owner_user_id = ? AND n.purged_at IS NULL`,
+    ).all(workspaceId, userId)
+    : getDb().prepare(`SELECT ${columns} FROM nodes n WHERE n.workspace_id = ? AND n.purged_at IS NULL`)
+      .all(workspaceId)) as Array<Record<string, unknown>>;
+  return rows.map((row) => {
+    const outline: Record<string, unknown> = {};
+    for (const column of NODE_OUTLINE_COLUMNS) if (row[column] !== null) outline[column] = row[column];
+    return outline as unknown as NodeOutlineRow;
+  });
+}
+
 export function getNode(id: string): NodeRow | null {
   return (
-    (getDb().prepare('SELECT * FROM nodes WHERE id = ? AND purged_at IS NULL').get(id) as unknown as NodeRow)
+    (prepareCached('SELECT * FROM nodes WHERE id = ? AND purged_at IS NULL').get(id) as unknown as NodeRow)
     ?? null
   );
 }
@@ -129,15 +159,6 @@ export function getNode(id: string): NodeRow | null {
 export function getNodeLiveness(id: string): 'live' | 'gone' {
   const row = getDb().prepare('SELECT purged_at FROM nodes WHERE id = ?').get(id) as { purged_at: number | null } | undefined;
   return row && row.purged_at == null ? 'live' : 'gone';
-}
-
-/** Read the replay watermark without loading the node's potentially large UI fields. */
-export function getNodeAppliedCursor(id: string): Pick<NodeRow, 'last_applied_turn_id' | 'last_applied_seq'> | null {
-  return (
-    getDb().prepare(
-      'SELECT last_applied_turn_id, last_applied_seq FROM nodes WHERE id = ? AND purged_at IS NULL',
-    ).get(id) as Pick<NodeRow, 'last_applied_turn_id' | 'last_applied_seq'> | undefined
-  ) ?? null;
 }
 
 export function saveNode(node: NodeRow, userId?: string): void {

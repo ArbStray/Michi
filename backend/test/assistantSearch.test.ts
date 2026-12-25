@@ -103,8 +103,8 @@ describe('search leaves the assistant out', () => {
     assert.match(all.text, /Found 2 matches/);
     assert.match(all.text, /n-ws-b/);
     assert.doesNotMatch(all.text, /n-ws-trash|n-ws-private/);
-    // Searching one workspace is unchanged.
-    assert.match((await searchMessages('ws-trash', null, 'pelican')).text, /n-ws-trash/);
+    // Trash hides a workspace from its own chats too.
+    assert.match((await searchMessages('ws-trash', null, 'pelican')).text, /No matches/);
   });
 
   test('unpromoted page helpers stay out of every ordinary search and export, then appear immediately after promotion', async () => {

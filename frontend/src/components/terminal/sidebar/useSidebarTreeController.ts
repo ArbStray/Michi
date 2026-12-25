@@ -18,6 +18,8 @@ import type { MenuSection } from '../../ContextMenu';
 import type { ChatNodeState, Project, ProjectEdge, Tree } from '../../../state/chatTypes';
 import { exportPanelEvent, revealWorkspaceEvent } from '../../../state/appEvents';
 import { orderSidebarChildren, type BranchFacts } from '../../../state/sidebarBranches';
+import { usePhoneDrawerClose, usePhoneDrawerOpens } from './phoneDrawer';
+import { afterNextPaint } from '../../../lib/afterNextPaint';
 
 type Expanded = Prefs['sidebarExpanded'];
 
@@ -191,12 +193,14 @@ export function useSidebarTreeController({
   );
 
   // The phone drawer opens the current conversation by itself, when the
-  // drawer opens (it mounts then) and whenever the current node changes,
-  // until the user folds or unfolds it with its caret. Every other
-  // conversation shows what the user set, collapsed by default (ST-36).
+  // drawer opens and whenever the current node changes, until the user
+  // folds or unfolds it with its caret. Every other conversation shows what
+  // the user set, collapsed by default (ST-36). The drawer stays mounted
+  // between opens, so an open is a new count (phoneDrawerOpens), not a mount.
   const currentTreeId = activeProject?.activeTreeId ?? null;
-  const [caretOnCurrent, setCaretOnCurrent] = useState<{ treeId: string; nodeId: string | null } | null>(null);
-  if (caretOnCurrent && caretOnCurrent.nodeId !== focusedNodeId) setCaretOnCurrent(null);
+  const drawerOpens = usePhoneDrawerOpens();
+  const [caretOnCurrent, setCaretOnCurrent] = useState<{ treeId: string; nodeId: string | null; opens: number } | null>(null);
+  if (caretOnCurrent && (caretOnCurrent.nodeId !== focusedNodeId || caretOnCurrent.opens !== drawerOpens)) setCaretOnCurrent(null);
   const currentOpensItself = caretOnCurrent?.treeId !== currentTreeId;
   const drawerThreadOpen = useCallback(
     (expanded: Expanded, treeId: string) =>
@@ -223,7 +227,7 @@ export function useSidebarTreeController({
           ...cur,
           threads: { ...cur.threads, [treeId]: !drawerThreadOpen(cur, treeId) },
         }));
-        if (treeId === currentTreeId) setCaretOnCurrent({ treeId, nodeId: focusedNodeId });
+        if (treeId === currentTreeId) setCaretOnCurrent({ treeId, nodeId: focusedNodeId, opens: drawerOpens });
         return;
       }
       const ownerActiveTreeId =
@@ -233,7 +237,7 @@ export function useSidebarTreeController({
         threads: { ...cur.threads, [treeId]: !isThreadExpanded(cur, treeId, ownerActiveTreeId) },
       }));
     },
-    [phoneDrawer, drawerThreadOpen, currentTreeId, focusedNodeId, projects, updateExpanded],
+    [phoneDrawer, drawerThreadOpen, currentTreeId, focusedNodeId, drawerOpens, projects, updateExpanded],
   );
 
   const setThreadExpanded = useCallback(
@@ -268,6 +272,18 @@ export function useSidebarTreeController({
   const anchorRef = useRef<string | null>(null);
   const treeAnchorRef = useRef<string | null>(null);
 
+  // A conversation chosen in the phone drawer: the drawer is hidden in this
+  // frame and the conversation opens once that frame is on screen. Opening
+  // it renders a whole transcript, and in the same frame the tap would show
+  // nothing at all until it was done. The drawer still goes at once, with
+  // no slide, and with it what lies over the page (TerminalShell).
+  const closeDrawer = usePhoneDrawerClose();
+  const openFromDrawer = useCallback((open: () => void) => {
+    if (!phoneDrawer || !closeDrawer) { open(); return; }
+    closeDrawer();
+    afterNextPaint(open);
+  }, [phoneDrawer, closeDrawer]);
+
   /** Open `nodeId` in `treeId` of `project` wherever it lives (navigateToNode).
    *  Any thread it switches to is activated, so its replies count as read: also
    *  another workspace's shown thread. The snapshot comes first, so the switch
@@ -290,12 +306,14 @@ export function useSidebarTreeController({
   const openThreadRoot = useCallback(
     (tree: Pick<Tree, 'id' | 'rootNodeId'>, project: Project) => {
       if (selection.size > 0) clearSelection();
-      openInTree(project, tree.id, tree.rootNodeId);
       anchorRef.current = tree.rootNodeId;
       treeAnchorRef.current = tree.id;
-      onActivate?.();
+      openFromDrawer(() => {
+        openInTree(project, tree.id, tree.rootNodeId);
+        onActivate?.();
+      });
     },
-    [selection, clearSelection, openInTree, onActivate],
+    [selection, clearSelection, openInTree, onActivate, openFromDrawer],
   );
 
   /** ⌘/Ctrl-click toggles the thread in the thread selection; ⇧-click adds
@@ -372,16 +390,18 @@ export function useSidebarTreeController({
       // Plain click — replace any multi-selection, then open + focus.
       if (selection.size > 0) clearSelection();
       const owningTreeId = owningProject ? findTreeIdForNode(nodeId, owningProject) : null;
-      if (owningProject && owningTreeId) {
-        openInTree(owningProject, owningTreeId, nodeId);
-      } else {
-        openPane(nodeId);
-        setFocusedNodeId(nodeId);
-      }
       anchorRef.current = nodeId;
-      onActivate?.();
+      openFromDrawer(() => {
+        if (owningProject && owningTreeId) {
+          openInTree(owningProject, owningTreeId, nodeId);
+        } else {
+          openPane(nodeId);
+          setFocusedNodeId(nodeId);
+        }
+        onActivate?.();
+      });
     },
-    [projects, branchIdsForProject, selection, toggleSelection, clearSelection, openInTree, openPane, setFocusedNodeId, onActivate],
+    [projects, branchIdsForProject, selection, toggleSelection, clearSelection, openInTree, openPane, setFocusedNodeId, onActivate, openFromDrawer],
   );
 
   /** Open (or focus) a node in the current tree. */

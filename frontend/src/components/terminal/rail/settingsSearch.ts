@@ -80,6 +80,7 @@ export function settingsSearchIndex(name: string): SettingsSearchEntry[] {
       { label: 'Keep the summary in Pages up to date', description: 'The summary at the top of Pages.', keywords: [...UPKEEP_WORDS, 'pages home', 'summary'] },
       { label: 'First read', description: 'How far back Pages upkeep reads a workspace the first time.', keywords: [...UPKEEP_WORDS, 'first run', 'days', 'history'] },
       { label: 'Recommendations on Home', description: 'Off shows only the composer, even with a custom Home page.', keywords: ['home', 'pages recommendations', 'recommendations', 'suggestions', 'composer'] },
+      { label: 'Components', description: 'Built-in blocks and the reusable components of each workspace.', keywords: ['pages', 'blocks', 'component library', 'custom component', 'widgets'] },
     ]),
     ...entries('memory', 'Memory', [
       { label: 'Use memory', description: 'Michi remembers what you tell it.', keywords: ['remember', 'memories', 'forget', 'turn off'] },
@@ -95,6 +96,9 @@ export function settingsSearchIndex(name: string): SettingsSearchEntry[] {
     ...entries('machines', 'Connected machines', [
       { label: 'Connected machines', description: 'Work locally or connect a remote machine.', keywords: ['remote', 'ssh', 'server', 'connect remote', 'tunnel'] },
       { label: KEEP_RUNNING_LABEL, description: 'Scheduled jobs, phone access and notifications go on after you quit.', keywords: ['background', 'service', 'login', 'launchagent', 'scheduled', 'quit', 'local'] },
+    ]),
+    ...entries('machines', 'Requests from other machines', [
+      { label: 'Ask before other machines start tasks', description: 'Approve new chats, Agent Runs and scheduled jobs on this machine.', keywords: ['cross-machine', 'approval', 'remote requests', '跨机器', '审批'] },
     ]),
     ...entries('machines', 'Phone access', [
       { label: 'Phone access', keywords: ['phone access', 'web access', 'open in a browser', 'open on your phone', 'mobile', 'qr', 'tunnel', 'tailscale', 'sign-in link', 'connect phone'] },
@@ -123,7 +127,6 @@ export function settingsSearchIndex(name: string): SettingsSearchEntry[] {
       { label: 'Window glass', description: 'Turn off if drawers or the command palette flicker.', keywords: ['vibrancy', 'transparent', 'translucent', 'see-through', 'flicker', 'macos', 'theme.windowGlass'], vibrancy: true },
       { label: 'Sidebar glass', keywords: ['glass', 'translucency', 'transparent', 'opacity', 'reset', 'default', 'glass defaults', 'theme.sidebarTranslucency'] },
       { label: 'Single-pane reading width', keywords: ['reading', 'width', 'layout.singlePaneWidth'] },
-      { label: 'Pane dividers', keywords: ['lines', 'hairline', 'borders', 'chrome rules', 'theme.rules'] },
     ]),
     ...entries('notifications', undefined, [
       { label: 'Notify me', description: 'One level for every notification: all, only when something needs you, or off.', keywords: ['notifications', 'notify', 'alerts', 'approval', 'questions', 'needs you', ...AGENT_WORDS] },

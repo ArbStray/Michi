@@ -141,3 +141,15 @@ describe('PaneComposerActions', () => {
     expect(button.querySelector('path[stroke-dasharray]')).toBeTruthy();
   });
 });
+
+
+it('returns Steer focus to this pane composer', () => {
+  render(<div className="terminal-pane"><div className="terminal-composer">
+    <div role="textbox" contentEditable />
+    <PaneComposerActions draftHasText={false} sendMode="send" streaming sendDisabled={false}
+      onBranch={() => {}} onSend={() => {}} onStop={() => {}} steer={{ busy: false, onSteer: () => {} }} />
+  </div></div>);
+  const button = screen.getByRole('button', { name: 'Steer' });
+  button.focus(); fireEvent.click(button);
+  expect(document.activeElement).toBe(screen.getByRole('textbox'));
+});

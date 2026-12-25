@@ -38,13 +38,15 @@
 
   /* Interface type scale. Every chrome font-size resolves to one of these —
      no half pixels, and none under 12px (designScans.css.test.js, TK-10).
-     The three caption steps read at 12px, as --fs-md does; they differ only
-     where a phone preset sets them apart (mobile.css). Message bodies scale
+     The desktop's smallest text is 13px (owner 2026-12-23): the three caption
+     steps read at 13px, as --fs-md and --fs-lg do. The four names stay
+     because the phone sets them apart: mobile.css pins them at 12px for the
+     phone layout and its presets step them from there. Message bodies scale
      separately from --message-body-size. */
-  --fs-2xs: 12px;  /* micro captions, kind tags */
-  --fs-xs: 12px;   /* metadata, durations, kbd hints */
-  --fs-sm: 12px;   /* labels, captions, overlay titles */
-  --fs-md: 12px;   /* buttons, menu rows, inputs, body chrome */
+  --fs-2xs: 13px;  /* micro captions, kind tags */
+  --fs-xs: 13px;   /* metadata, durations, kbd hints */
+  --fs-sm: 13px;   /* labels, captions, overlay titles */
+  --fs-md: 13px;   /* buttons, menu rows, inputs, body chrome */
   --fs-lg: 13px;   /* emphasized chrome, list titles */
   --fs-xl: 14px;   /* sidebar row titles, dialog body */
   --fs-2xl: 16px;  /* page and pane titles */
@@ -52,9 +54,14 @@
   --fs-4xl: 22px;  /* page headings */
   --fs-5xl: 28px;  /* Home headline, display titles */
   --fs-home-greeting: 34px;
+  --fs-brand: 15px;  /* the top bar's wordmark alone (owner 2026-12-23) */
   --fs-6xl: 36px;  /* page hero titles (Agents, Manage) */
 
-  /* Tracking: tight for display text, the rest for uppercase captions. */
+  /* Tracking: tight for display text. The two caps steps are for text set
+     in capitals. The desktop's small headings are sentence case with no
+     tracking (owner 2026-12-23, .t-small-heading below), so there only a kind
+     tag and the like still read them (smallHeadings.css.test.js lists them);
+     the phone layout still sets its headings in caps (mobile.css). */
   --ls-tight: -0.01em;
   --ls-wide: 0.04em;
   --ls-caps: 0.08em;
@@ -335,12 +342,13 @@
 }
 :is(.terminal-message-assistant, .terminal-message-user) .prose h3 {
   --message-heading-space: 2;
-  font-size: 1.125em;
+  font-size: 1.25em;
   line-height: 1.3;
 }
+/* h4 sits one step above the body, so a section label never reads as a bold sentence. */
 :is(.terminal-message-assistant, .terminal-message-user) .prose :where(h4, h5, h6) {
   --message-heading-space: 1.667;
-  font-size: 1em;
+  font-size: 1.125em;
   line-height: 1.3;
 }
 :is(.terminal-message-assistant, .terminal-message-user) .prose :where(h5, h6) {
@@ -470,6 +478,17 @@
   transition: opacity var(--t-soft) var(--t-ease);
 }
 
+/* The frame's one line (owner 2026-12-23): between two panes, from the
+   window's top (their caption fills) to its foot, the strip's gap wide. Each
+   pane after the first casts it over the gap on its left, so the room right
+   of the last pane stays the frame's and a pane hidden behind a zoom casts
+   none. The browser dock and the docked Michi panel draw theirs as a border
+   (BrowserDock.tsx, companion.css), in the same colour. */
+.terminal-dashboard > [data-node-id] + [data-node-id],
+[data-pane-caption-fill] + [data-pane-caption-fill] {
+  box-shadow: calc(-1 * var(--term-dashboard-gap, 0px)) 0 0 var(--term-pane-line, transparent);
+}
+
 /* The titles fade out before the top bar's right cluster, over CAPTION_FADE,
    and are gone from its left edge on (useCaptionFade, captionFade.ts). The
    layer does not scroll, so the mask stays put while the titles move beneath
@@ -485,20 +504,6 @@
   -webkit-mask-repeat: no-repeat;
   mask-repeat: no-repeat;
 }
-/* The fills give way to the top bar's own surface over CAPTION_FILL_FADE
-   before the cluster and are gone beneath it, so no pane's colour, focus
-   recede or rule lies under the icons, wherever the boundary between two
-   panes stops (owner 2026-12-08). The same kind of mask as the titles', on a
-   layer of its own that does not scroll (captionFade.ts). */
-@property --caption-fill-fade-start { syntax: '<length>'; inherits: false; initial-value: 0px; }
-@property --caption-fill-fade-end { syntax: '<length>'; inherits: false; initial-value: 0px; }
-[data-caption-fills-layer][data-caption-fill-fade] {
-  -webkit-mask-image: linear-gradient(to right, #000 var(--caption-fill-fade-start), transparent var(--caption-fill-fade-end));
-  mask-image: linear-gradient(to right, #000 var(--caption-fill-fade-start), transparent var(--caption-fill-fade-end));
-  -webkit-mask-repeat: no-repeat;
-  mask-repeat: no-repeat;
-}
-
 /* Keep mounted messages laid out: content-visibility can leave a blank frame
    during fast scrolling. Progressive mounting bounds the initial work.
    Agent lines hang their icon 28px left of the prose and their hover 4px right
@@ -581,14 +586,20 @@
   inset: 0 0 auto;
   pointer-events: none;
 }
+/* A small heading, section label, kicker or column header (owner 2026-12-23):
+   sentence case, 13px, 500, muted, no tracking. Headings styled in a sheet of
+   their own follow the same values; this class is for the ones styled inline,
+   which keep their own size step and, where it says a state, their colour.
+   The phone layout sets each of them in caps as before (mobile.css). */
+.t-small-heading { color: var(--term-muted); font-size: var(--fs-xs); font-weight: 500; }
 .t-plan { margin-bottom: 8px; font-family: var(--ui-font); }
 .t-plan__body { margin-left: calc(-1 * var(--agent-line-hang)); }
 .t-plan__kicker {
   padding-left: 24px;
   margin-bottom: 2px;
   font-size: var(--fs-xs);
+  font-weight: 500;
   color: var(--term-muted);
-  letter-spacing: var(--ls-caps-wide);
 }
 .t-plan-entry {
   display: grid;
@@ -605,20 +616,33 @@
 
 /* A message's actions (MessageBlock's MessageActions) show while it is
    hovered, from CSS alone: a pointer over a message, even a streaming one,
-   commits no render (ST-27). The latest answer's meta line stays shown. A
-   message steered in shows inside its reply (steerPlacement), and its actions
-   wait until it is hovered itself, not just the reply around it. */
+   commits no render (ST-27). They keep their place while hidden, so nothing
+   moves when they show. A message steered in shows inside its reply
+   (steerPlacement), and its actions wait until it is hovered itself, not
+   just the reply around it. */
 .t-msg-actions {
   opacity: 0;
   pointer-events: none;
   transition: opacity var(--t-soft) ease-out;
 }
-[data-msg-actions='pinned'] > .t-msg-actions {
+/* The latest answer's meta line stays shown where no pointer can hover it
+   and in the phone layout. With a mouse on the desktop it waits for the
+   pointer or keyboard focus like every other answer's (owner 2026-12-22),
+   unless it counts a finished roster ("N agents", SubagentRoster): that
+   count stays shown under the latest answer (owner 2026-12-15, kept
+   2026-12-23), and its buttons with it. */
+@media (hover: none), (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
+  [data-msg-actions='pinned'] > .t-msg-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+[data-msg-actions='pinned'] > .t-msg-actions:has(.t-answer-meta__agents) {
   opacity: 1;
   pointer-events: auto;
 }
 @media (hover: hover) {
-  .terminal-message-frame:hover .t-msg-actions:not(.terminal-message-frame:not(:hover) *) {
+  .terminal-message-frame:hover .t-msg-actions:not(.terminal-message-frame:not(:hover) .t-msg-actions) {
     opacity: 1;
     pointer-events: auto;
   }
@@ -629,7 +653,7 @@
    actions themselves keeps them shown. */
 @media (hover: none) {
   .terminal-message-frame:hover:not(:has(:is(a[href], button, input, select, textarea, summary, [role='button'], [data-mention], [data-tap-target]):not(.t-msg-actions *):hover))
-    .t-msg-actions:not(.terminal-message-frame:not(:hover) *) {
+    .t-msg-actions:not(.terminal-message-frame:not(:hover) .t-msg-actions) {
     opacity: 1;
     pointer-events: auto;
   }
@@ -637,11 +661,11 @@
 
 /* Replies with no user message between them read as one message, its actions
    under the last part (PaneMessageList marks the run). Hovering an earlier
-   part shows them too: the first run end after the hovered part is its own. */
+   part shows them too: PaneMessageList marks the run end it belongs to. A
+   `:hover ~` rule here made Chromium restyle every message of the thread for
+   each one added, so opening a long thread restyled it once per batch. */
 @media (hover: hover) {
-  .terminal-message-frame[data-run-part]:hover
-    ~ .terminal-message-frame[data-run-end]:not(.terminal-message-frame[data-run-part]:hover ~ [data-run-end] ~ [data-run-end])
-    .t-msg-actions {
+  .terminal-message-frame[data-run-end][data-run-hovered] .t-msg-actions {
     opacity: 1;
     pointer-events: auto;
   }
@@ -667,10 +691,10 @@
 }
 
 /* An answer's meta line (MessageBlock): copy, retry and branch, then
-   "time · tokens" in the chrome's 12px. With a fine pointer the copy glyph
+   "time · tokens" in the chrome's smallest size. With a fine pointer the copy glyph
    shares one centre with the Subagents line's diamond and the Explore further
    arrows, ~10px in from the prose edge (e2e/specs/answer-footer-alignment).
-   Touch keeps its 40px buttons where they are. */
+   Touch's 40px buttons reach further out, to keep that centre. */
 .t-answer-meta {
   display: flex;
   align-items: center;
@@ -678,7 +702,7 @@
   margin: 4px 0 0 -2px;
 }
 @media (hover: none) and (pointer: coarse) {
-  .t-answer-meta { margin-left: -6px; }
+  .t-answer-meta { margin-left: -10px; }
 }
 .t-answer-meta__text {
   min-width: 0;
@@ -694,6 +718,15 @@
 .t-answer-meta__part + .t-answer-meta__part::before {
   content: '·';
   margin-inline: 6px;
+}
+/* A phone never cuts a part to "3…": the parts wrap, and the one line shown
+   drops a part that does not fit whole (and every part after it). The number
+   of tokens stands alone; "tokens" stays for screen readers and the title. */
+@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
+  .t-answer-meta__text { display: flex; flex-wrap: wrap; height: 1.4em; }
+  .t-answer-meta__part { white-space: nowrap; }
+  .t-answer-meta__part + .t-answer-meta__part::before { margin-inline: 4px; }
+  .t-answer-meta__unit { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }
 /* The inline roster once all its agents are Done (MessageSubagentsMeta):
    "◇ 3 agents" in the meta text's own type and colour, opening Background
@@ -726,8 +759,7 @@ button.t-answer-meta__agents:focus-visible { outline: var(--focus-ring); outline
   margin: 18px 0 10px;
   color: var(--term-muted, var(--fg-muted));
   font-size: var(--fs-xs);
-  letter-spacing: var(--ls-wide);
-  text-transform: uppercase;
+  font-weight: 500;
   user-select: none;
 }
 .t-inherited-divider::before,
@@ -751,8 +783,7 @@ button.t-answer-meta__agents:focus-visible { outline: var(--focus-ring); outline
   display: flex;
   align-items: center;
   gap: 8px;
-  letter-spacing: var(--ls-wide);
-  text-transform: uppercase;
+  font-weight: 500;
 }
 .t-handoff-receipt__line::before,
 .t-handoff-receipt__line::after {
@@ -787,10 +818,7 @@ button.t-answer-meta__agents:focus-visible { outline: var(--focus-ring); outline
   background: var(--term-surface);
   overflow-wrap: anywhere;
 }
-.t-handoff-receipt__body dt {
-  letter-spacing: var(--ls-wide);
-  text-transform: uppercase;
-}
+.t-handoff-receipt__body dt { font-weight: 500; }
 .t-handoff-receipt__body dd { margin: 0; }
 
 /* The turn's own gap stays above it; it sits close to the message it starts. */
@@ -1101,11 +1129,21 @@ button.t-answer-meta__agents:focus-visible { outline: var(--focus-ring); outline
    column hides past the edge. Copy, download and fullscreen still use the table.
    MarkdownContent wraps each cell's content in .michi-table-cell, so the grid
    holds exactly the label and one value item; bare text, code and <br> would
-   otherwise each become a grid item and wrap into the label column. */
+   otherwise each become a grid item and wrap into the label column. The label
+   column is one width for the whole table, its longest label's up to 32%, so
+   the values line up and a short label leaves them the rest (subgrid). */
 @media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
   .michi-table-scroll:has(> table[data-cards]) { overflow: visible; }
-  .prose table[data-cards],
-  .prose table[data-cards] :is(tbody, tr) { display: block; }
+  .prose table[data-cards] {
+    display: grid;
+    grid-template-columns: fit-content(32%) minmax(0, 1fr) auto;
+    column-gap: 10px;
+  }
+  .prose table[data-cards] :is(tbody, tr) {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+  }
   .prose table[data-cards] thead,
   .prose table[data-cards] tr[data-cards-head] { display: none; }
   .prose table[data-cards] tr {
@@ -1116,19 +1154,22 @@ button.t-answer-meta__agents:focus-visible { outline: var(--focus-ring); outline
   .terminal-message-assistant .prose table[data-cards] tr { border-bottom-color: var(--term-line); }
   .prose table[data-cards] td {
     display: grid;
-    grid-template-columns: minmax(5em, 32%) minmax(0, 1fr);
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
     gap: 10px;
     padding: 3px 0;
     border: 0;
   }
+  /* The value takes the rest of the row, unless the cell's trigger has the last column. */
+  .prose table[data-cards] td:not(:has(> .michi-table-trigger-slot)) > .michi-table-cell { grid-column: 2 / -1; }
   .prose table[data-cards] td::before {
     content: attr(data-label);
+    overflow-wrap: anywhere; /* a long name without a space stays within its 32% */
     color: var(--term-muted);
     font-size: max(12px, 0.92em);
   }
   .prose table[data-cards] td:first-child { font-weight: 600; }
   .michi-table-scroll table[data-cards] td:has(> .michi-table-trigger-slot) {
-    grid-template-columns: minmax(5em, 32%) minmax(0, 1fr) auto;
     align-items: center;
     height: auto;
     padding-inline-end: 0;
@@ -1383,7 +1424,14 @@ button.t-answer-meta__agents:focus-visible { outline: var(--focus-ring); outline
   max-width: 72%;
   padding: 10px 16px;
   border-radius: var(--term-composer-radius);
-  background: var(--term-user-bubble-bg);
+  /* The card's ground on the desktop (owner 2026-12-23): --term-alt as a
+     see-through ink (tokens.ts bubbleLiftFor), so the bubble still sinks with
+     an unfocused pane. Without the palette's variables, and in the phone
+     layout (the block after this one), it is the 4% lift it was. */
+  background: var(--term-user-bubble-alt, var(--term-user-bubble-bg));
+}
+@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
+  .terminal-message-user { background: var(--term-user-bubble-bg); }
 }
 .terminal-message-user[data-density='dense'] { padding: 6px 13px 7px; }
 .terminal-message-user[data-density='compact'] { padding: 8px 15px 9px; }
@@ -1392,8 +1440,8 @@ button.t-answer-meta__agents:focus-visible { outline: var(--focus-ring); outline
 .t-user-text-toggle { color: var(--term-muted); }
 .t-user-text-toggle:is(:hover, :focus-visible) { color: var(--term-fg); }
 
-/* A one-line note whose text folds open under it (FoldLine.tsx): an
-   Answered line, a plan's results, a scheduled or automatic prompt. The
+/* A one-line note whose text folds open under it (FoldLine.tsx): a
+   plan's results, a scheduled or automatic prompt. The
    whole line toggles and its › turns 90° (UX-PD-02): the › is the line's
    button, its ::after covers the line, and a link in the caption sits above
    it (ST-20). Hovering the line lights it; the focus ring goes round it. */
@@ -1601,7 +1649,10 @@ body {
   --term-shell-gap: 0px;
   --term-content-gap: 0px;
   --term-dashboard-padding: 0px;
-  --term-dashboard-gap: 0px;
+  /* Panes, the browser dock and the docked Michi panel stand apart by one
+     line this wide, drawn in --term-pane-line (owner 2026-12-23; a 4px gap
+     of the frame before). */
+  --term-dashboard-gap: 1px;
   /* Sidebar solidity is driven by prefs.sidebarTranslucency via
      --term-sidebar-solid-alpha (0..1; 1 = opaque). Fallback 0.72 keeps the
      historical default if the pref effect hasn't run yet (SSR / first paint). */
@@ -1619,7 +1670,6 @@ body {
   --term-lift-bg: color-mix(in srgb, var(--term-fg) 4%, transparent);
   --term-user-bubble-bg: var(--term-lift-bg);
   --term-pane-border: none;
-  --term-pane-divider: 1px solid var(--term-line);
   --term-pane-radius: 0px;
   --term-pane-shadow: none;
   --term-hover-bg: var(--term-alt);
@@ -1717,42 +1767,24 @@ body {
    behind it. The docked frame and the overlay drawer below set how it paints;
    under macOS vibrancy the native material does the frosting.
    ------------------------------------------------------------------------- */
-/* One horizontal rule spans the rail, sidebar and reading area. The two
-   vertical segments meet it without stacking translucent borders. */
+/* The docked frame (the rail, the sidebar and the top bar) is one surface,
+   painted once by .terminal-body and by the top bar. Regions meet it, and
+   each other, by tone alone: no rule is drawn between them (owner
+   2026-12-21). Panes, the browser dock and the docked Michi panel are the
+   exception: one line stands between them (--term-pane-line, owner
+   2026-12-23). */
 .terminal-shell[data-sidebar-layout='docked'] {
-  --frame-rule: color-mix(in srgb, var(--term-line) 50%, transparent);
   --term-chrome-bg: var(--term-sidebar-bg, var(--term-surface));
   --term-topbar-zone-bg: transparent;
   --term-sidebar-body-bg: transparent;
   --term-sidebar-edge: none;
   --term-sidebar-shadow: none;
 }
-/* The top bar's vertical segment, over the reading area's edge. Pages that
-   paint their own top-bar surface need it, or the frame reads as a tone step
-   above the rule. An overlay, so caption fills cannot cover it. */
-.terminal-shell[data-sidebar-layout='docked']:not([data-sidebar-collapsed]) :is(.terminal-topbar[data-page='spaces'], .terminal-topbar[data-page='home'], .terminal-topbar[data-page='dashboard']) .terminal-topbar-main {
-  position: relative;
-}
-.terminal-shell[data-sidebar-layout='docked']:not([data-sidebar-collapsed]) :is(.terminal-topbar[data-page='spaces'], .terminal-topbar[data-page='home'], .terminal-topbar[data-page='dashboard']) .terminal-topbar-main::before {
-  content: '';
-  position: absolute;
-  inset: 0 auto 0 0;
-  z-index: 1;
-  width: 1px;
-  background: var(--frame-rule);
-  pointer-events: none;
-}
-.terminal-shell[data-sidebar-layout='docked'] :is(.terminal-topbar[data-page='home'], .terminal-topbar[data-page='dashboard']) .terminal-topbar-main {
+/* Home's surface runs up through the top bar. The Dashboard's top bar shows
+   the frame behind the caption fills, which take the colour of their panes
+   (Topbar.tsx). */
+.terminal-shell[data-sidebar-layout='docked'] .terminal-topbar[data-page='home'] .terminal-topbar-main {
   --term-topbar-zone-bg: var(--term-surface);
-}
-.terminal-shell[data-sidebar-layout='docked'] > .terminal-body::before {
-  content: '';
-  position: absolute;
-  inset: 0 0 auto;
-  height: 1px;
-  z-index: 2;
-  background: var(--frame-rule);
-  pointer-events: none;
 }
 .terminal-shell[data-sidebar-layout='docked'] > .terminal-body {
   background: var(--term-chrome-bg);
@@ -1767,16 +1799,6 @@ body {
   position: relative;
   overflow: clip;
 }
-/* An overlay hairline keeps pane widths and caption alignment unchanged. */
-.terminal-shell[data-sidebar-layout='docked'] .terminal-content-col::after {
-  content: '';
-  position: absolute;
-  inset: 1px auto 0 0;
-  z-index: 1;
-  width: 1px;
-  background: var(--frame-rule);
-  pointer-events: none;
-}
 /* Pull interactive rows out to the sidebar edge so their borderLeft (selection
    indicator) and absolute-positioned streaming bars stay flush against the
    sidebar's true edge, cancelling the tree container's --sb-inset padding.
@@ -1786,13 +1808,16 @@ body {
    text indented. Elements with .sb-flush opt out and simply ride the container
    inset (e.g. mark-all-read / show-more toggles that have no edge indicator).
 
-   The pull-out amount is --sb-bleed, NOT --sb-inset. `sidebarRowStyle: classic`
-   sets bleed == inset (the historical full-bleed behaviour above); the card
-   modes set bleed = 0 so rows stay inside the gutter and their fill reads as a
-   contained block. One rule, both looks — see sidebarRowStyle.ts. */
+   The pull-out amounts are --sb-bleed-left and --sb-bleed-right, NOT
+   --sb-inset. `sidebarRowStyle: classic` sets both to the inset (the
+   historical full-bleed behaviour above); the phone drawer's card rows set
+   both to 0, so rows stay inside the gutter and their fill reads as a
+   contained block; the desktop's reach 6px out on the left, so the fill starts
+   4px from the sidebar's edge and ends where it did (owner 2026-12-23). One
+   rule, every look — see sidebarRowStyle.ts. */
 .terminal-sidebar .t-row-hover:not(.sb-flush) {
-  margin-left: calc(-1 * var(--sb-bleed, var(--sb-inset, 0px)));
-  margin-right: calc(-1 * var(--sb-bleed, var(--sb-inset, 0px)));
+  margin-left: calc(-1 * var(--sb-bleed-left, var(--sb-inset, 0px)));
+  margin-right: calc(-1 * var(--sb-bleed-right, var(--sb-inset, 0px)));
   border-radius: var(--sb-radius, 0px);
 }
 
@@ -2025,6 +2050,12 @@ html[data-vibrancy="on"],
 [data-vibrancy="on"] .terminal-content-col {
   background: var(--term-bg);
 }
+/* The room right of its last pane therefore shows --term-bg, so the Dashboard's
+   top bar paints the same behind its caption fills: that room keeps one colour
+   up to the window top. */
+[data-vibrancy="on"] .terminal-topbar[data-page='dashboard'] .terminal-topbar-main {
+  --term-topbar-zone-bg: var(--term-bg);
+}
 
 /* Overlay scrollbar thumb for TerminalDashboard's horizontal scroll.
    Native scrollbar is hidden via .hide-sb on the strip; the thumb is a
@@ -2069,9 +2100,18 @@ html[data-vibrancy="on"],
 /* Themed text selection across the terminal shell — replaces the OS-default
    blue with the active palette's accent so a selection reads as part of the
    UI. Translucent wash only (no color override) so themed foreground text
-   stays legible in both light and dark. */
-.terminal-shell ::selection {
+   stays legible in both light and dark. Set on the shell and inherited: a rule
+   for each element in it (`.terminal-shell ::selection`) makes Chromium also
+   work out this and every ::highlight() for each element it styles, seven in ten
+   of the styles a thread takes to open. */
+.terminal-shell::selection {
   background: color-mix(in srgb, var(--term-accent) 26%, transparent);
+}
+/* WebKit does not inherit ::selection; an engine that knows ::search-text does. */
+@supports not selector(::search-text) {
+  .terminal-shell ::selection {
+    background: color-mix(in srgb, var(--term-accent) 26%, transparent);
+  }
 }
 
 /* Static position variant — used by Home where the composer is centered
@@ -2082,9 +2122,14 @@ html[data-vibrancy="on"],
 
 @media (min-width: 701px) {
   .terminal-composer {
-    --composer-input-padding: 16px 21px 4px;
-    --composer-att-row-padding: 16px 21px 0;
-    --composer-toolbar-padding: 4px 14px 14px 12px;
+    /* The first mark of every row, ›_ and the + as drawn, starts 15px inside
+       the frame (owner 2026-12-23; 22 before): the 1px border, then 14px, or
+       5.25px and the 8.75px a 12.5px glyph keeps in its 30px box. The other
+       three sides are as they were, so the frame is as tall and send sits
+       where it did. */
+    --composer-input-padding: 16px 21px 4px 14px;
+    --composer-att-row-padding: 16px 21px 0 14px;
+    --composer-toolbar-padding: 4px 14px 14px 5.25px;
   }
   .terminal-dashboard .terminal-composer__toolbar {
     --composer-chip-size: var(--fs-md);
@@ -2105,6 +2150,42 @@ html[data-vibrancy="on"],
    close up to the prompt (.t-queue). */
 .terminal-composer__input {
   padding: var(--composer-input-padding, 10px 12px 4px 12px);
+}
+/* The prompt, ›_ (ComposerShell.tsx), and the queue's mark, which holds the
+   same column with the same two glyphs (.t-queue-mark). On the desktop the
+   prompt is quiet (owner 2026-12-23): mono, 13px, medium, faint until the
+   composer is in use, then the text colour. It keeps the draft's line, so it
+   sits on the first line of a draft of any length. The phone layout keeps the
+   accent ›_ in the draft's own type (the block after this), dim at rest
+   (mobile.css). */
+.terminal-composer__prompt {
+  flex-shrink: 0;
+  user-select: none;
+  line-height: calc(var(--composer-body-size, var(--message-body-size, 12.5px)) * var(--message-body-leading, 1.52));
+  color: var(--term-faint);
+}
+.terminal-composer__prompt,
+.t-queue-mark {
+  font-family: var(--font-mono);
+  font-size: var(--fs-md);
+  font-weight: 500;
+}
+.t-queue-mark { line-height: var(--queue-line); }
+.terminal-composer:is(:focus-within, :has([aria-expanded='true'])) .terminal-composer__prompt { color: var(--term-fg); }
+@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
+  .terminal-composer__prompt,
+  .terminal-composer:is(:focus-within, :has([aria-expanded='true'])) .terminal-composer__prompt {
+    font-family: var(--ui-font);
+    font-size: var(--composer-body-size, var(--message-body-size, 12.5px));
+    font-weight: inherit;
+    color: var(--term-accent);
+  }
+  .t-queue-mark {
+    font-family: inherit;
+    font-size: inherit;
+    font-weight: inherit;
+    line-height: inherit;
+  }
 }
 
 [data-pane-notice-arrived], .pane-content-arrived { animation: fadeIn var(--t-brief) cubic-bezier(0.23, 1, 0.32, 1); }
@@ -2136,7 +2217,10 @@ html[data-vibrancy="on"],
   40%           { transform: translateY(-4px); }
 }
 
+/* Sixty steps a second: a spinner turning at a faster display's own rate has
+   the whole window composited for every one of its frames. */
 @keyframes tspin {
+  from { animation-timing-function: steps(60); }
   to { transform: rotate(360deg); }
 }
 @keyframes t-stream-token-reveal {
@@ -2145,6 +2229,13 @@ html[data-vibrancy="on"],
 }
 .stream-token-reveal {
   animation: t-stream-token-reveal var(--stream-token-reveal-duration, var(--t-decay)) ease-out both;
+}
+/* Text still flowing (MarkdownStreamingTail): the newest character waits at
+   the animation's first frame, in colour. Each animation it started would ask
+   for a layer and a frame of its own, only to be replaced by the next. */
+.stream-token-reveal[data-flowing] {
+  animation: none;
+  color: color-mix(in srgb, currentcolor 28%, transparent);
 }
 /* ── Background pane entrance indicators ─────────────────────────
    Layer 1: the caption's dot lands once (no wash behind the caption).
@@ -2471,6 +2562,11 @@ html[data-vibrancy="on"],
 }
 .pane-caption[data-focus-instant] { transition-property: background; }
 .pane-caption[data-focused] { color: var(--term-fg); }
+/* A conversation's title is the caption's one emphasized step: 14px semibold
+   (owner 2026-12-23). The dot, the kind glyph, the badges and the controls
+   beside it keep the caption's own size and weight; a phone-width window
+   keeps the title at theirs too (mobile.css). */
+.pane-caption__title { font-size: var(--fs-xl); font-weight: 600; }
 @media (hover: hover) {
   .pane-caption:hover {
     border-color: var(--term-line);
@@ -2693,10 +2789,13 @@ html[data-vibrancy="on"],
 /* Straight after the meta line, the pull takes back the message's 10px bottom
    margin, so the rows start 2px under the line. After anything else (a diff
    receipt, a roster) the plain 2px stays. Touch keeps clear of the meta
-   buttons' 7px overhang. */
-.terminal-message-frame:has(> :last-child > .t-answer-meta:last-child) + .t-followups[data-heading='meta'] { margin-top: -8px; }
+   buttons' 7px overhang. The pull is on the message, right before the rows
+   that end the thread, and collapses with their own 2px: a rule from the
+   message to the rows (`+ .t-followups`) restyles the thread for each message
+   added. */
+.terminal-message-frame[data-followups='meta']:nth-last-child(2):has(> :last-child > .t-answer-meta:last-child) { margin-bottom: -10px; }
 @media (hover: none) and (pointer: coarse) {
-  .terminal-message-frame:has(> :last-child > .t-answer-meta:last-child) + .t-followups[data-heading='meta'] { margin-top: -2px; }
+  .terminal-message-frame[data-followups='meta']:nth-last-child(2):has(> :last-child > .t-answer-meta:last-child) { margin-bottom: -4px; }
 }
 .t-followups-heading {
   margin: 0 0 2px;
@@ -2738,6 +2837,28 @@ html[data-vibrancy="on"],
 /* Touch: a 40px-tall target; the negative margin keeps the heading's height. */
 @media (hover: none) and (pointer: coarse) {
   .t-followups-toggle { min-height: 40px; margin: -7px 0; }
+}
+/* Under a collaboration fold (PaneMessageList): one more line of the footer's
+   column, the words where its text starts, in the meta toggle's type. */
+.t-followups[data-heading='fold'] {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+.t-followups[data-heading='fold'] .t-followups-heading { margin: 0 0 4px; }
+.t-followups[data-heading='fold'] .t-followups-toggle {
+  justify-content: flex-start;
+  gap: 5px;
+  min-height: 28px;
+  padding-left: 24px;
+  color: var(--term-muted);
+}
+.t-followups[data-heading='fold'] .t-followups-chevron { margin-inline: auto 2px; }
+@media (hover: hover) {
+  .t-followups[data-heading='fold'] .t-followups-toggle:hover { color: var(--term-fg); }
+}
+@media (hover: none) and (pointer: coarse) {
+  .t-followups[data-heading='fold'] .t-followups-toggle { min-height: 40px; margin: 0; }
 }
 .t-followups-chevron svg { transition: transform var(--t-soft) ease-out; }
 .t-followups-toggle[aria-expanded='false'] .t-followups-chevron svg { transform: rotate(-90deg); }
@@ -3172,7 +3293,6 @@ button[data-instant-turn] > .t-chevron { transition: none; }
   font-family: var(--ui-font);
   font-size: var(--fs-xs);
   color: var(--term-muted);
-  letter-spacing: var(--ls-caps);
 }
 .t-pre-block-cap b {
   color: var(--term-fg);
@@ -4332,6 +4452,31 @@ ol.t-ctx-list,
   border-radius: 0;
 }
 
+/* A picture that fills its box, cropped about its centre, for pictures much
+   larger than the box. It looks like object-fit: cover, but Chromium keeps a
+   picture cropped that way at its full size (~35 MB for a screenshot, in the
+   page and again in the GPU process), and one drawn whole and clipped by its
+   box only near the size it is drawn at. The zoom makes the picture's own size
+   smaller than the box; the minimums then scale it up, ratio kept, until it covers. */
+.cover-crop,
+.pg-card__shot > .pv-image[data-mode='thumb'] {
+  position: relative;
+  display: block;
+  overflow: clip;
+}
+.cover-crop > img,
+.pg-card__shot > .pv-image[data-mode='thumb'] > img {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  translate: -50% -50%;
+  zoom: .01;
+  width: auto;
+  min-width: 100%;
+  min-height: 100%;
+  max-width: none;
+}
+
 /* Pending attachments start at the field's inset, so a thumbnail clears the
    frame and lines up with the text below it. Composers that change the
    field's padding set --composer-att-row-padding to match (mobile.css).
@@ -4400,7 +4545,6 @@ ol.t-ctx-list,
 }
 /* An attachment the next send's model can't read: dimmed, marked ⚠, its
    reason on the line under the row (PendingAttachmentRow). */
-.t-att-pending-item[data-blocked] > img,
 .t-att-pending-item[data-blocked] > span:not(.t-att-pending-warn) { opacity: .45; }
 .t-att-pending-warn { display: inline-flex; color: var(--term-select); }
 .t-att-pending-item[data-blocked] > .t-att-pending-warn {
@@ -4430,13 +4574,14 @@ ol.t-ctx-list,
 .t-upload-progress.is-compact {
   margin: 8px 12px;
 }
+/* No tracking on the desktop (owner 2026-12-23); the phone layout keeps the
+   tracking it had (mobile.css, Small headings). */
 .t-upload-progress__head {
   display: flex;
   align-items: center;
   gap: 8px;
   min-width: 0;
   font-size: var(--fs-xs);
-  letter-spacing: var(--ls-caps);
   color: var(--term-muted);
 }
 .t-upload-progress__label {
@@ -4505,19 +4650,63 @@ ol.t-ctx-list,
   display: inline-flex;
   align-items: center;
   gap: var(--composer-chip-gap, 6px);
-  height: var(--composer-chip-height, 30px);
+  height: var(--composer-chip-box-h, var(--composer-chip-height, 30px));
   padding: 0 var(--composer-chip-h-pad, 12px);
   font-family: var(--ui-font);
   font-size: var(--composer-chip-size, var(--fs-sm));
   font-weight: var(--composer-chip-weight, 500);
   letter-spacing: var(--composer-chip-tracking, var(--ls-wide));
-  color: var(--term-mid);
+  color: var(--composer-chip-ink, var(--term-mid));
   cursor: pointer;
   user-select: none;
   white-space: nowrap;
   overflow: hidden;
   min-width: 0;
   flex-shrink: 1;
+}
+/* The words in a composer's toolbar (Ask, the model's name) and its icon
+   chips rest muted and regular on the desktop, with no tracking, and their
+   boxes are 28px tall (owner 2026-12-23): the draft is the composer's one
+   emphasis. Only the height changes: an icon chip stays as wide as
+   --composer-chip-height, so the glyphs keep their gap, and send, which
+   shares that property, stays its size. Hovered, pressed, open, disabled and
+   YOLO keep their own inks, which the rules below set on the chip itself.
+   The phone layout keeps the chips as they were (the block after this one;
+   `initial` gives each property's fallback, and the phone's composers set
+   their tracking on the toolbar's ancestors, which `inherit` reads). */
+.terminal-composer__toolbar {
+  --composer-chip-ink: var(--term-muted);
+  --composer-chip-weight: 400;
+  --composer-chip-tracking: 0;
+  --composer-chip-box-h: 28px;
+}
+/* Branch is a chip in all but name: its ink and box follow the chips'. */
+.terminal-composer__toolbar .t-action-btn.is-outline {
+  height: var(--composer-chip-box-h, var(--composer-chip-height, 30px));
+  color: var(--composer-chip-ink, var(--term-mid));
+}
+/* Every glyph of the row draws a 1px line on the desktop (owner 2026-12-23):
+   +, @, the microphone, the shields, a model's outline glyph, its effort dial
+   and speed bolt, Home's folder and Branch. The drawing's size is unchanged
+   (composerGlyphDrawn). A maker's mark is a filled shape with no stroke, so
+   the rule leaves it alone; send is not a chip and keeps its heavier arrow,
+   and the context ring is a meter whose line is its reading.
+   The media query is the phone layout's condition turned round, so that
+   layout's glyphs are not touched at all: a rule there that handed the width
+   back would outrank the widths some glyphs set on their own shapes. */
+@media (min-width: 701px) and (pointer: fine), (min-width: 701px) and (pointer: none), (min-width: 701px) and (min-height: 501px) {
+  .terminal-composer__toolbar :is(.t-toolbar-chip, .t-action-btn.is-outline) svg :is(path, line, rect, circle, ellipse, polyline, polygon) {
+    vector-effect: non-scaling-stroke;
+    stroke-width: 1px;
+  }
+}
+@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
+  .terminal-composer__toolbar {
+    --composer-chip-ink: initial;
+    --composer-chip-weight: initial;
+    --composer-chip-tracking: inherit;
+    --composer-chip-box-h: initial;
+  }
 }
 .t-toolbar-chip > .t-chip-label {
   overflow: hidden;
@@ -4588,7 +4777,7 @@ ol.t-ctx-list,
 }
 
 /* Composer action buttons — icon-only, fixed size. Three roles:
-   primary (Send, accent fill), outline (Branch, borderless neutral), and queue
+   primary (Send, the text colour's fill), outline (Branch, borderless neutral), and queue
    (streaming-state Send: accent border + surface fill, no fill weight).
    Hover reveals the kbd badge that lives inside the button. Square at the
    toolbar chip height, with the chips' corners, so the row lines up. */
@@ -4620,7 +4809,7 @@ ol.t-ctx-list,
 }
 /* .t-action-btn.is-primary — its fill, hover and disabled states are declared
    once, together with the text Button, under ".ui-btn--primary" below, so Send
-   and every other solid accent button stay the same button. */
+   and every other solid primary button stay the same button. */
 /* Send, Stop, Retry and Send next keep the chip-height hit square but paint a
    smaller plate inside it, so the one solid control does not outweigh the row:
    26 of 30 on desktop, 32 of 40 on a phone (mobile.css sets the inset). The
@@ -4916,7 +5105,8 @@ ol.t-ctx-list,
 
 /* The sidebar toggle (SidebarToggleButton), a ghost control: faint at rest,
    --term-mid under a pointer, a step darker pressed. The Michi brand beside
-   it brightens under a pointer. */
+   it (BrandHomeButton) rests at full ink and lifts the same ground under a
+   pointer and pressed (owner 2026-12-23: no tile, smaller name). */
 .t-sidebar-toggle {
   border: none;
   background: transparent;
@@ -4927,8 +5117,7 @@ ol.t-ctx-list,
   border: none;
   background: transparent;
   color: var(--term-fg);
-  opacity: 0.85;
-  transition: opacity var(--t-quick) var(--t-ease);
+  transition: background var(--t-quick) var(--t-ease);
 }
 @media (hover: hover) {
   .t-sidebar-toggle:hover {
@@ -4936,10 +5125,11 @@ ol.t-ctx-list,
     color: var(--term-mid);
   }
   .topbar-brand:hover {
-    opacity: 1;
+    background: var(--term-hover-bg, var(--term-alt));
   }
 }
-.t-sidebar-toggle:active {
+.t-sidebar-toggle:active,
+.topbar-brand:active {
   background: color-mix(in srgb, var(--term-hover-bg, var(--term-alt)) 90%, var(--term-fg));
   color: var(--term-fg);
 }
@@ -5283,8 +5473,11 @@ ol.t-ctx-list,
   pointer-events: auto;
   max-width: 100%;
 }
+/* The card docked to a right edge: these notices, and the pane strip's list
+   of new branches (paneArrivals.css), which sits on the same edge. */
 .shell-notice,
-.shell-notice-tab {
+.shell-notice-tab,
+.pane-arrivals__list {
   font-family: var(--ui-font);
   color: var(--term-fg);
   background: var(--term-surface);
@@ -5410,6 +5603,26 @@ ol.t-ctx-list,
   font-size: var(--fs-sm);
   line-height: 1.45;
 }
+/* The same command in the conversation's permission slot (PermissionBanner). */
+.t-permission-detail { max-height: 96px; }
+/* A command is read whole before it is allowed: a phone gives it up to 40% of the screen. */
+@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
+  .t-permission-detail, .shell-notices .ask-notice-detail { max-height: 40vh; }
+}
+/* Its bottom edge fades into its ground while more of it is below (CommandDetail.tsx), and not at the
+   end or when it fits: a 36px layer that sticks to the box's bottom and takes no room. */
+.t-permission-detail::after, .ask-notice-detail::after {
+  content: '';
+  display: block;
+  position: sticky;
+  bottom: 0;
+  height: 36px;
+  margin-top: -36px;
+  pointer-events: none;
+  background: linear-gradient(to bottom, transparent, var(--term-bg));
+  opacity: 0;
+}
+.t-permission-detail[data-more]::after, .ask-notice-detail[data-more]::after { opacity: 1; }
 /* Another machine's request (peerApprovals.ts): who asked, then its first message, which is prose. */
 .ask-notice-from { margin: 2px 0 0; }
 .ask-notice-from svg { display: inline-block; vertical-align: -2px; }
@@ -5653,16 +5866,23 @@ ol.t-ctx-list,
   --term-danger-btn-bg: var(--term-danger);
   --term-danger-btn-fg: var(--on-accent);
   --term-danger-btn-hover: color-mix(in srgb, var(--term-danger) 88%, var(--term-fg));
-  /* An accent fill that carries ink: its fill, its ink and its hover fill. The
-     primary button and Send, and every other one: counts, the other primary
-     buttons, matched words, a switch's knob, a tick, Mantine's filled primary
-     (accentFills.css.test.js). cssVarsFor() sets them for the palette and the
-     accent in force (a picked hue that the surface's ink cannot read on takes
-     the foreground's ink, or a stepped fill); these are only the fallbacks
-     outside the shell. Marks that carry no ink keep --term-accent. */
+  /* An accent fill that carries ink: its fill, its ink and its hover fill.
+     Everything that wears the accent with ink on it: counts, matched words, a
+     switch's knob, a tick, Mantine's filled primary (accentFills.css.test.js),
+     and the primary button on the phone layout. cssVarsFor() sets them for
+     the palette and the accent in force (a picked hue that the surface's ink
+     cannot read on takes the foreground's ink, or a stepped fill); these are
+     only the fallbacks outside the shell. Marks that carry no ink keep
+     --term-accent. */
   --term-accent-btn-bg: var(--term-accent);
   --term-accent-btn-fg: var(--term-surface);
   --term-accent-btn-hover: color-mix(in srgb, var(--term-accent-btn-bg) 88%, var(--term-fg));
+  /* The primary button and Send (owner 2026-12-23): the text colour under the
+     page colour, hovering a step toward its ink. cssVarsFor() sets them per
+     palette as plain colours; these are only the fallbacks outside the shell. */
+  --term-primary-btn-bg: var(--term-fg);
+  --term-primary-btn-fg: var(--term-bg);
+  --term-primary-btn-hover: color-mix(in srgb, var(--term-fg) 88%, var(--term-bg));
   /* The composer's Stop: the accent button's pair, which cssVarsFor() swaps
      for running's where the accent is the ink (White, Black; TK-Q16). */
   --term-stop-btn-bg: var(--term-accent-btn-bg);
@@ -5676,7 +5896,7 @@ ol.t-ctx-list,
 }
 
 /* ── Button primitive · .ui-btn ──────────────────────────────────────────────
-   variant = secondary (bordered, transparent) | primary (accent fill) |
+   variant = secondary (bordered, transparent) | primary (the text colour's fill) |
    ghost (no border) | action (small bordered). `data-danger` recolors to the
    danger token; `disabled` dims uniformly. Consumed by components/ui/controls
    Button. Hover is CSS-driven (call sites used to have no hover at all). */
@@ -5725,33 +5945,55 @@ ol.t-ctx-list,
 .ui-btn[aria-busy='true'] {
   cursor: progress;
 }
-/* primary — accent fill. ONE recipe for every solid accent button: the text
-   Button and the composer's Send (.t-action-btn.is-primary). A coloured button
-   is the same button wherever it sits — don't hand-roll another fill (fg,
+/* primary — the text colour's fill under the page colour's ink (owner
+   2026-12-23: the primary button no longer wears the accent; colour is left
+   to states). ONE recipe for every solid primary button: the text Button and
+   the composer's Send (.t-action-btn.is-primary). A primary button is the
+   same button wherever it sits — don't hand-roll another fill (accent,
    digest, …) at a call site; use <Button variant="primary">. */
-/* It reads the accent's button recipe (tokens.ts accentButtonFor): the accent
-   under the surface's ink with every palette's own accent, and a pair that
-   reads 4.5:1 with any picked hue. */
+/* It reads the primary button's recipe (tokens.ts primaryButtonFor): the
+   palette's text colour under its page colour, the same in all six palettes
+   and with any picked accent, as plain colours, so the button is the same in
+   a dialog and in the docked Michi panel, which restate the grounds. */
 /* background-color, not the shorthand: Send's plate sets background-clip. */
 .ui-btn--primary,
 .t-action-btn.is-primary {
-  background-color: var(--term-accent-btn-bg);
-  color: var(--term-accent-btn-fg);
+  background-color: var(--term-primary-btn-bg);
+  color: var(--term-primary-btn-fg);
 }
 .ui-btn--primary {
   /* The fill runs under the border, as it does on Send. */
   border-color: transparent;
   font-weight: 600;
 }
+/* Hovered and pressed, the fill steps toward its ink, which still reads on it. */
 @media (hover: hover) {
   .ui-btn--primary:hover:not(:disabled, [aria-disabled='true']),
   .t-action-btn.is-primary:hover {
-    background-color: var(--term-accent-btn-hover);
+    background-color: var(--term-primary-btn-hover);
   }
 }
 .ui-btn--primary:not(:disabled, [aria-disabled='true']):active,
 .t-action-btn.is-primary:not(:disabled, [aria-disabled='true']):active {
-  background-color: var(--term-accent-btn-hover);
+  background-color: var(--term-primary-btn-hover);
+}
+/* The phone layout keeps the accent button until the owner decides the phone
+   (owner 2026-12-23: desktop only). Its condition is mobile.css's and
+   usePhoneLayout's, so a desktop window that narrow gets the phone layout and
+   this with it. The pair and the hover fill are restored where they are read:
+   on the button itself, and on the three buttons that are drawn without
+   .ui-btn--primary and read the same recipe (pageChanges.css, pageview.css,
+   Settings.css). Stop and the danger button read their own pairs. */
+@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
+  .ui-btn--primary,
+  .t-action-btn.is-primary,
+  .page-change-primary,
+  .pv-field__send,
+  .appearance-preview__send {
+    --term-primary-btn-bg: var(--term-accent-btn-bg);
+    --term-primary-btn-fg: var(--term-accent-btn-fg);
+    --term-primary-btn-hover: var(--term-accent-btn-hover);
+  }
 }
 /* Stop is Send's plate with the Stop pair: the accent button's, or running's
    where the accent is the ink (tokens.ts stopButtonFor). */
@@ -5993,6 +6235,20 @@ button.ui-switch::after { content: ''; position: absolute; inset: -2px 0; }
   border-color: color-mix(in srgb, var(--permission-tone) 50%, var(--term-line));
   background: color-mix(in srgb, var(--permission-tone) 9%, var(--term-surface));
 }
+/* The desktop's choices (permissionDecisionLook; owner 2026-12-23, replacing
+   the three equal neutral buttons above, which the phone layout keeps): Allow
+   once is the one primary button, Deny a secondary beside it, and a choice
+   that lasts (Always allow, Trust, Never allow) small words at the row's end,
+   muted until the pointer or the keyboard is on it. A row too narrow for them
+   wraps the small words under the buttons. */
+.t-permission-choices:has(> .t-permission-decision) { gap: 8px; }
+.ui-btn.t-permission-decision--lasting {
+  padding-inline: 6px;
+  color: var(--term-muted);
+  font-weight: 400;
+}
+:not(.t-permission-decision--lasting) + .t-permission-decision--lasting { margin-left: auto; }
+.ui-btn.t-permission-decision--lasting:not(:disabled, [aria-disabled='true']):is(:focus-visible, :active) { color: var(--term-fg); }
 
 /* ── Text input / select primitive · .ui-input / .ui-select ──────────────────
    The --term-alt + --term-line recipe that recurred across ~13 files, with one
@@ -6208,8 +6464,10 @@ select.ui-select option { background: var(--term-surface); color: var(--term-fg)
    shadows only the cast, the same with live, frozen or solid glass. What sets
    it apart is its surface against the dimmed page, so inside it the grounds
    and lines are the dialog's own (tokens.ts dialogVarsFor: Black's are lifted
-   a step, every other palette's are its own). */
-.ui-modal-panel {
+   a step, every other palette's are its own). The docked Michi panel
+   (companion.css) stands beside the page on the same grounds: .ui-raised-grounds. */
+.ui-modal-panel,
+.ui-raised-grounds {
   --term-surface: var(--term-dialog-surface);
   --term-alt: var(--term-dialog-alt);
   --term-hover-bg: var(--term-dialog-alt);
@@ -6220,6 +6478,8 @@ select.ui-select option { background: var(--term-surface); color: var(--term-fg)
   --term-mauve-f: var(--term-dialog-mauve-f);
   /* Declared on :root, so it read the page's surface: read the dialog's. */
   --term-surface-glass: color-mix(in srgb, color-mix(in srgb, var(--term-accent) 6%, var(--term-surface)) 46%, transparent);
+}
+.ui-modal-panel {
   position: relative;
   display: flex;
   flex-direction: column;
@@ -6230,7 +6490,7 @@ select.ui-select option { background: var(--term-surface); color: var(--term-fg)
   font-family: var(--ui-font);
   -webkit-app-region: no-drag;
 }
-/* Shared header band for drawers + modals: '▸ TITLE' mono tag + × close. */
+/* Shared header band for drawers + modals: '▸ Title' + × close. */
 .ui-overlay-header {
   display: flex;
   align-items: center;
@@ -6244,8 +6504,7 @@ select.ui-select option { background: var(--term-surface); color: var(--term-fg)
 .ui-overlay-title {
   font-family: var(--ui-font);
   font-size: var(--fs-sm);
-  letter-spacing: var(--ls-caps-wide);
-  text-transform: uppercase;
+  font-weight: 500;
   color: var(--term-muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -6753,6 +7012,13 @@ html[data-page-hidden] .typing-dot {
     scroll-behavior: auto !important;
   }
 }
+/* The pane strip takes its columns from script (usePaneLayout) and scrolls to the shown pane in the
+   same commit. Cut to 0.01ms above, its columns would still ease in from 0 over the first frames, so a
+   conversation opened from Home would show an empty strip before it showed itself. */
+:root[data-reduce-motion='on'] .terminal-dashboard { transition-property: none; }
+@media (prefers-reduced-motion: reduce) {
+  .terminal-dashboard { transition-property: none; }
+}
 
 .michi-mermaid-frame { margin: var(--message-paragraph-spacing, 1em) 0; position: relative; display: grid; min-width: 0; }
 .prose .michi-mermaid-frame :is(.michi-mermaid-block, .michi-code-block) { margin-block: 0; }
@@ -6786,7 +7052,7 @@ html[data-page-hidden] .typing-dot {
 .terminal-composer__toolbar .composer-dictate {
   flex: none;
   width: calc(var(--composer-chip-height, 30px) - 3.75px);
-  height: var(--composer-chip-height, 30px);
+  height: var(--composer-chip-box-h, var(--composer-chip-height, 30px));
   padding: 0;
   justify-content: center;
 }

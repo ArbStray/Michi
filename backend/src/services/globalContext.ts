@@ -178,7 +178,7 @@ export async function searchMessages(
     const clampedLimit = Math.max(1, Math.min(50, Math.floor(limit) || 10));
     const wsArg = scope === "all" ? undefined : sessionWorkspaceId;
     // Pass ownerUserId so keywordSearch's cloud-mode owner filter applies.
-    // Across workspaces, leave out those in Trash and those AI navigation may not read.
+    // Across workspaces, leave out those AI navigation may not read.
     let results: SearchResult[];
     try {
         results = await runSearch({
@@ -186,7 +186,7 @@ export async function searchMessages(
             options: {
                 excludeTemporaryChats: true,
                 ...(options.includeScheduledRuns === true ? { includeScheduledRuns: true } : {}),
-                ...(wsArg === undefined ? { excludeDeletedWorkspaces: true, excludeNavigationDisabled: true } : {}),
+                ...(wsArg === undefined ? { excludeNavigationDisabled: true } : {}),
             },
         });
     } catch (error) {

@@ -19,11 +19,11 @@ import {
 import { useScheduledJobs } from './scheduled/useScheduledJobs';
 import { Row } from './primitives';
 import { ClockIcon } from './icons';
-import { UnreadDot, UNREAD_TITLE_WEIGHT, type UnreadMark } from './UnreadDot';
+import { UnreadDot, unreadTitleWeight, type UnreadMark } from './UnreadDot';
 import { SidebarOpenRail } from './RailAfterglow';
 import { RowAttentionChip, attentionLabel } from './RowAttentionChip';
 import { sameRowFields } from './ThreadRow';
-import { activityIndent, CARD_FILL, rowPadding, spinePadding, type RowGeom } from './sidebarRowStyle';
+import { activityIndent, CARD_FILL, conversationRowBlock, rowPadding, type RowGeom } from './sidebarRowStyle';
 import { formatMichiAge } from './content/michiFormat';
 import { rowLabel } from './sidebar/rowLabel';
 import { rowKeyDown } from './sidebar/rowKeyboard';
@@ -134,9 +134,10 @@ export function useScheduledRowsExempt(
 }
 
 /**
- * `› Scheduled`: the section's header, a bucket label that is a button. The
- * whole row opens and closes it (a click, Enter or Space), its › turned a
- * quarter while open, as Earlier · N does in By workspace. No count.
+ * `› Scheduled` (the desktop's reads `Scheduled ›`): the section's header, a
+ * bucket label that is a button. The whole row opens and closes it (a click,
+ * Enter or Space), its › turned a quarter while open, as Earlier · N does in
+ * By workspace. No count.
  */
 export function ScheduledSectionHeader({ open, onToggle, geom, signals }: {
   open: boolean;
@@ -171,8 +172,9 @@ export function ScheduledSectionHeader({ open, onToggle, geom, signals }: {
         fontFamily: 'var(--ui-font)',
         color: 'var(--term-muted)',
         userSelect: 'none',
+        // A Row: its box bleeds as the thread rows' do (rowPadding).
         ...(geom.isCard
-          ? { padding: `4px ${spinePadding(geom, geom.rightGap)} 6px ${spinePadding(geom, geom.titleX)}` }
+          ? { padding: `4px ${rowPadding(geom).paddingRight} 6px ${rowPadding(geom).paddingLeft}` }
           : {
               // A Row reaches the sidebar edge (index.css): its padding brings the text back to the labels'.
               padding: 'var(--sb-row-py, 5px) calc(10px + var(--sb-inset, 0px)) var(--sb-row-py, 4px) calc(4px + var(--sb-inset, 0px))',
@@ -180,8 +182,10 @@ export function ScheduledSectionHeader({ open, onToggle, geom, signals }: {
             }),
       }}
     >
-      <span aria-hidden="true" className="sidebar-earlier__chevron" data-open={open || undefined}>›</span>
+      {/* The phone drawer's › leads; the desktop's word starts on the spine and the › follows it. */}
+      {!geom.flush && <span aria-hidden="true" className="sidebar-earlier__chevron" data-open={open || undefined}>›</span>}
       <span>Scheduled</span>
+      {geom.flush && <span aria-hidden="true" className="sidebar-earlier__chevron" data-open={open || undefined}>›</span>}
       {!geom.isCard && <UnreadDot mark={signals.unread} inline />}
       <span style={{ flex: 1 }} />
       <RowAttentionChip attention={signals.attention} />
@@ -258,8 +262,8 @@ export function ScheduledJobRow({ entry, geom, focusedNodeId, isActive, openStat
         gap: geom.isCard ? 6 : 5,
         ...(geom.isCard
           ? {
-              paddingTop: 'var(--sb-row-py, 4px)',
-              paddingBottom: 'calc(var(--sb-row-py, 4px) + 1px)',
+              // A thread row's (ThreadRow); the margin only where sidebar.css gives one.
+              ...conversationRowBlock(geom, !claimed),
               paddingLeft: padding.paddingLeft,
               paddingRight: padding.paddingRight,
             }
@@ -269,7 +273,7 @@ export function ScheduledJobRow({ entry, geom, focusedNodeId, isActive, openStat
             }),
         background: isActive ? (geom.isCard ? CARD_FILL : 'var(--term-alt)') : 'transparent',
         color: ownUnread ? 'var(--term-fg)' : paused ? 'var(--term-muted)' : 'var(--term-mid)',
-        fontWeight: ownUnread ? UNREAD_TITLE_WEIGHT : 400,
+        fontWeight: ownUnread ? unreadTitleWeight(geom) : 400,
         fontSize: 'var(--sb-fs, var(--fs-xl))',
         fontFamily: 'var(--ui-font)',
       }}

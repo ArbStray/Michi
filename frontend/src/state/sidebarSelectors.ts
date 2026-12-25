@@ -446,14 +446,18 @@ function jobRowsUnread(
   return count;
 }
 
-/** The person's threads' unread nodes selectUnreadTotal counts in one workspace it lists. */
-function projectUnreadCount(
+/**
+ * Visits the person's threads' unread nodes in one workspace the lists show:
+ * the one walk behind Recent's count (projectUnreadCount) and Home's "Since
+ * you left" (state/home/homeNow.ts), so the two never disagree on what unread is.
+ */
+export function visitProjectUnread(
   project: Pick<Project, 'trees'>,
   nodes: Record<string, ChatNodeState>,
   focusedNodeId: string | null,
   childrenOf: ReadonlyMap<string, readonly string[]>,
-): number {
-  let count = 0;
+  visit: (node: ChatNodeState, tree: Tree) => void,
+): void {
   const seen = new Set<string>();
   for (const tree of project.trees) {
     if (!isSidebarListedThread(tree, nodes[tree.rootNodeId]) || recentKindOf(nodes[tree.rootNodeId]) !== 'yours') continue;
@@ -465,10 +469,21 @@ function projectUnreadCount(
       const node = nodes[id];
       // A deleted node's subtree leaves the list with it (buildTree's isAlive).
       if (node?.deletedAt) continue;
-      if (node && isSidebarConversationNode(node) && isNodeUnread(node, focusedNodeId)) count++;
+      if (node && isSidebarConversationNode(node) && isNodeUnread(node, focusedNodeId)) visit(node, tree);
       for (const child of childrenOf.get(id) ?? []) stack.push(child);
     }
   }
+}
+
+/** The person's threads' unread nodes selectUnreadTotal counts in one workspace it lists. */
+function projectUnreadCount(
+  project: Pick<Project, 'trees'>,
+  nodes: Record<string, ChatNodeState>,
+  focusedNodeId: string | null,
+  childrenOf: ReadonlyMap<string, readonly string[]>,
+): number {
+  let count = 0;
+  visitProjectUnread(project, nodes, focusedNodeId, childrenOf, () => { count++; });
   return count;
 }
 

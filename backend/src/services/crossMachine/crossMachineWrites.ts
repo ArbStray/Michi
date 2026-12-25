@@ -81,7 +81,10 @@ function settleOutbound(requestId: string, state: OutboundState, fields: { threa
     .run(state, fields.thread ? JSON.stringify(fields.thread) : null, fields.detail ?? null, now, requestId).changes === 1;
 }
 
-/** A write this machine sent, as its record stands (tests and the poller). */
+/**
+ * A write this machine sent, as its record stands.
+ * @testonly
+ */
 export function peerOutboundRequest(requestId: string): { state: OutboundState; thread: PeerThreadRefV1 | null; run: PeerRunRefV1 | null; job: PeerScheduledJobRefV1 | null; detail: string | null } | null {
   const row = getOutbound(requestId);
   return row ? { state: row.state, thread: row.thread ? JSON.parse(row.thread) as PeerThreadRefV1 : null, run: row.run ? JSON.parse(row.run) : null, job: row.job ? JSON.parse(row.job) : null, detail: row.detail } : null;
@@ -200,7 +203,7 @@ function workTarget(op: 'start_run' | 'create_scheduled_job', args: Record<strin
   }
   const selectors = ['taskClass', 'profile', 'agentId'].filter(key => args[key] !== undefined);
   if (op === 'start_run' && selectors.length > 1) throw new CodedToolError('INVALID_ARGUMENT', 'Name at most one of taskClass, profile or agentId');
-  const run = Object.fromEntries(['taskClass', 'profile', 'agentId', 'access', 'writable'].filter(key => args[key] !== undefined).map(key => [key, args[key]]));
+  const run: PeerRunArgsV1 = Object.fromEntries(['taskClass', 'profile', 'agentId', 'access', 'writable'].filter(key => args[key] !== undefined).map(key => [key, args[key]]));
   const { workspaceId: _workspace, prompt: _prompt, ...job } = args;
   return { op, connectionId: decoded.connectionId, id: decoded.id, ref, text: text.trim(),
     title: typeof args.title === 'string' ? args.title : undefined,
@@ -255,6 +258,11 @@ async function sendElsewhere(caller: ThreadMessageCaller, target: Target, approv
   if (reach.status !== 'ready') return codedErrorResult('TARGET_OFFLINE', offlineText(reach));
   if (!reach.operations.includes(target.op)) {
     return codedErrorResult('UNSUPPORTED', offlineText({ status: 'unsupported', connectionId: reach.connectionId, name: reach.name, reason: 'an older version' }));
+  }
+  // Before runAccessTiers, the v1 wire schema accepted only these three values.
+  const access = target.run?.access;
+  if (access !== undefined && !reach.runAccessTiers && !['read', 'scoped_write', 'write'].includes(access)) {
+    return codedErrorResult('UNSUPPORTED', `${machine.name}'s Michi does not accept access "${access}" for a Run. Update Michi on that machine; nothing was sent.`);
   }
 
   const requestId = randomUUID();

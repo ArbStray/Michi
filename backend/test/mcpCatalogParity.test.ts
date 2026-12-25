@@ -78,6 +78,19 @@ test('real SDK catalogs and real TypeBox schemas share navigation, Agent Run and
     assert.equal(tool.description, mcp.description, name);
     assert.deepEqual(normalize(JSON.parse(JSON.stringify(tool.parameters))), normalize(mcp.inputSchema), name);
   }
+  for (const schema of [mcpTools.find(tool => tool.name === 'propose_delegation_policy')!.inputSchema,
+    piTools.find(tool => tool.name === 'propose_delegation_policy')!.parameters]) {
+    const accepts = new Ajv({ strict: false }).compile(schema);
+    const upsert = { taskClass: 'review', profile: { runtimeId: 'codex', modelId: 'model' }, access: 'read' };
+    for (const change of [{ upsert }, { upsert: { ...upsert, profile: 'existing' } }, { remove: 'review' }]) {
+      assert.equal(accepts({ change, __tool_use_purpose: 'Change the review rule' }), true);
+    }
+    for (const change of [{}, { upsert, remove: 'review' }, { upsert, limits: {} },
+      { upsert: { ...upsert, profile: { runtimeId: 'codex' } } }]) {
+      assert.equal(accepts({ change, __tool_use_purpose: 'Change the review rule' }), false);
+    }
+    assert.equal(accepts({ policy: {}, __tool_use_purpose: 'Change the review rule' }), false);
+  }
   const search = mcpTools.find(tool => tool.name === 'search_messages')!;
   const ajv = new Ajv({ strict: false }); const validate = ajv.compile(search.inputSchema);
   assert.equal(validate({ query: 'x', limit: 50 }), true);

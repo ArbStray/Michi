@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { botFixtures, openTask } from './helpers/botFixtures';
-import { botTasks, onStopRequested, refreshBotOption } from '../src/services/bots/tasks';
+import { botTasks, onStopRequested } from '../src/services/bots/tasks';
 import { botSteps } from '../src/services/bots/steps';
 import { botLedger } from '../src/services/bots/ledger';
 import { botEvents } from '../src/services/bots/events';
@@ -78,7 +78,8 @@ test('ordinary save, row delete and undo preserve task metadata and Steps', asyn
   assert.equal((getDb().prepare('SELECT COUNT(*) AS n FROM task_steps').get() as { n: number }).n, 1);
   revertChange(deleted.id, 'alice', undefined, { allowUser: true });
   assert.equal(botTasks.get('alice', ref)!.steps[0]!.result, 'Tests pass');
-  refreshBotOption('alice', 'builder', 'New name');
+  const { revision } = getDb().prepare("SELECT revision FROM bots WHERE id='builder'").get() as { revision: number };
+  botRegistry.update('alice', 'builder', { expectRevision: revision, name: 'New name' });
   assert.equal(getDatabase(ref.databaseId, 'alice').columns.find(c => c.id === 'bot')!.options![0]!.label, 'New name');
   assert.equal(botTasks.get('alice', ref)!.status, 'doing', 'rename does not project status');
 });

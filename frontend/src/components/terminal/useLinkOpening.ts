@@ -9,6 +9,12 @@ import { workspaceBackendApiBase } from '../../config/backendConnections';
 import { backendFetch } from '../../services/api/backendRequest';
 import { connectionIdFromApiUrl } from '../../config/backendIdentity';
 import { remoteFirstPainted, whenRemoteFirstPaint } from '../../state/remoteFirstPaint';
+import { subscribeUiCommands, uiCommandsAnnounced } from '../../state/uiCommandFeed';
+
+/** How often a window asks for a command when nothing tells it that one waits. */
+const CLAIM_POLL_MS = 2_000;
+/** The same while the background feed announces them: well inside the 30 s a command lives, for a frame that got lost. */
+const ANNOUNCED_CLAIM_POLL_MS = 15_000;
 
 export function useLinkOpening() {
   const { activeProject } = useChatProjects();
@@ -75,10 +81,19 @@ export function useLinkOpening() {
     if (!projectId) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
+    let claiming = false;
+    // A reason to claim that came while a claim was already on its way: its answer may be from before it.
+    let claimAgain = false;
     const id = projectId;
+    const claimConnection = connectionIdFromApiUrl(workspaceBackendApiBase(id));
     // A backend from before UI commands (another machine not updated yet) has only open-url/claim.
     let urlsOnly = false;
     const poll = async () => {
+      if (claiming) { claimAgain = true; return; }
+      clearTimeout(timer);
+      claiming = true;
+      claimAgain = false;
+      let failed = false;
       try {
         if (document.visibilityState === 'visible') {
           const workspace = `${workspaceBackendApiBase(id)}/workspaces/${encodeURIComponent(id)}`;
@@ -91,8 +106,11 @@ export function useLinkOpening() {
             const older = await claim(`${workspace}/open-url/claim`);
             if (older.ok) { urlsOnly = true; res = older; }
           }
+          failed = !res.ok;
           if (res.ok) {
             const body = await res.json() as { request: UiCommandRequest | Omit<Extract<UiCommandRequest, { kind: 'open_url' }>, 'kind'> | null };
+            // One answer holds one command; another may wait behind it.
+            claimAgain ||= !!body.request;
             const request: UiCommandRequest | null = body.request && !('kind' in body.request) ? { ...body.request, kind: 'open_url' } : body.request;
             const visibleProject = current.current.activeProject;
             const visible = !controller.signal.aborted && document.visibilityState === 'visible'
@@ -114,13 +132,24 @@ export function useLinkOpening() {
             }
           }
         }
-      } catch { /* A disconnected backend must not trigger an external launch or retry a consumed request. */ }
-      if (!controller.signal.aborted) timer = setTimeout(poll, 2000);
+      } catch { failed = true; /* A disconnected backend must not trigger an external launch or retry a consumed request. */ }
+      claiming = false;
+      if (controller.signal.aborted) return;
+      const announced = !failed && uiCommandsAnnounced(claimConnection);
+      timer = setTimeout(poll, !announced ? CLAIM_POLL_MS : claimAgain ? 0 : ANNOUNCED_CLAIM_POLL_MS);
+    };
+    let stop = () => {};
+    const start = () => {
+      if (controller.signal.aborted) return;
+      const onVisible = () => { if (document.visibilityState === 'visible') void poll(); };
+      document.addEventListener('visibilitychange', onVisible);
+      const unsubscribe = subscribeUiCommands((connection) => { if (connection === claimConnection) void poll(); });
+      stop = () => { unsubscribe(); document.removeEventListener('visibilitychange', onVisible); };
+      void poll();
     };
     // A remote's claim poll starts once its conversation has painted; the barrier is bounded.
-    const claimConnection = connectionIdFromApiUrl(workspaceBackendApiBase(id));
-    if (remoteFirstPainted(claimConnection)) void poll();
-    else void whenRemoteFirstPaint(claimConnection).then(() => { if (!controller.signal.aborted) void poll(); });
-    return () => { controller.abort(); clearTimeout(timer); };
+    if (remoteFirstPainted(claimConnection)) start();
+    else void whenRemoteFirstPaint(claimConnection).then(start);
+    return () => { controller.abort(); clearTimeout(timer); stop(); };
   }, [projectId, treeId, connectionId]);
 }

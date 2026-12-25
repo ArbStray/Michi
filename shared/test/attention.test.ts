@@ -147,3 +147,8 @@ describe('turn attention rule and wording, shared by the server and a window wit
     assert.deepEqual(failureAttentionCopy('Release', ''), { title: 'Release', body: 'The turn failed' });
   });
 });
+
+
+test('completion copy never quotes a leading title sentinel', () => {
+  assert.deepEqual(completionAttentionCopy('Trip', '[TITLE: Trip plan]\nThe plan is ready.'), { title: 'Trip', body: 'The plan is ready.' });
+});

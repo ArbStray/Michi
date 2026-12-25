@@ -109,7 +109,7 @@ test('new free prefs validate their own types and ranges and run the shared pref
     assert.equal((await update([item])).isError, undefined);
   }
   assert.equal(applied, 3);
-  for (const item of [change('terminalPalette', 'bone', 'made-up'), change('followUpCount', '2', '4'), change('focusDim', '35', '101'), change('paneRules', 'true', 'yes')]) {
+  for (const item of [change('terminalPalette', 'bone', 'made-up'), change('followUpCount', '2', '4'), change('focusDim', '35', '101'), change('showSidebarTimestamps', 'false', 'yes')]) {
     const result = await update([item]);
     assert.equal(JSON.parse(result.content[0]!.text).changes[0].status, 'invalid');
   }
@@ -149,7 +149,7 @@ test('declined or unavailable cards write nothing, and UI-only prefs name Settin
     assert.match(result.content[0]!.text, reason === 'unavailable' ? /APPROVAL_UNAVAILABLE/ : /declined/);
     assert.equal(readPrefs()?.trashTTLDays, 30);
   }
-  for (const key of ['enableScriptWorkflows', 'claudeCodeMode', 'enableBotMode']) {
+  for (const key of ['enableScriptWorkflows', 'workflowsNeedApproval', 'claudeCodeMode', 'enableBotMode']) {
     const result = await update([change(key, 'false', 'true')]);
     assert.equal(result.isError, true);
     assert.match(result.content[0]!.text, /Settings/);
@@ -187,16 +187,16 @@ test('memory settings use their existing services and preserve the conversation 
 
 test('outside content requires a card even for a free preference, and reads report approval', async () => {
   const { recordUntrustedSource } = await import('../src/services/turnTrust');
-  writePrefs({ paneRules: true });
+  writePrefs({ showSidebarTimestamps: true });
   recordUntrustedSource({ nodeId: caller.nodeId!, turnId: 'turn-settings' }, { tool: 'web_search', runtimeId: 'pi' });
   try {
-    const read = await chatSettingsTool('read_settings', caller, { query: 'paneRules' });
+    const read = await chatSettingsTool('read_settings', caller, { query: 'showSidebarTimestamps' });
     assert.equal(JSON.parse(read.content[0]!.text).settings[0].approval, 'card');
-    const result = await chatSettingsTool('update_settings', caller, { changes: [change('paneRules', 'true', 'false')] }, async request => {
+    const result = await chatSettingsTool('update_settings', caller, { changes: [change('showSidebarTimestamps', 'true', 'false')] }, async request => {
       assert.ok(request.lines.includes('Michi asks because this conversation read content from outside it.'));
       return { approved: false, reason: 'declined' };
     });
     assert.match(result.content[0]!.text, /declined/);
-    assert.equal(readPrefs()?.paneRules, true);
+    assert.equal(readPrefs()?.showSidebarTimestamps, true);
   } finally { getDb().prepare('DELETE FROM turn_trust WHERE node_id=?').run(caller.nodeId); }
 });

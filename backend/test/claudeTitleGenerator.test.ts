@@ -74,7 +74,7 @@ describe('claudeTitleModelId', () => {
 
   test('a concrete id, or no list, goes through the static alias table', () => {
     assert.equal(claudeTitleModelId('claude-haiku-4-5', LISTED), 'claude-haiku-4-5');
-    assert.equal(claudeTitleModelId('haiku', null), 'claude-haiku-4-5');
+    assert.equal(claudeTitleModelId('haiku', null), 'claude-haiku-5-5');
   });
 });
 

@@ -1,5 +1,5 @@
 /**
- * Lean workspace metadata for remote connections.
+ * Lean workspace metadata.
  *
  * `GET /workspaces/all?meta=1&lean=1` leaves heavy per-node fields out of the
  * rows that hold a value, and names the fields it may leave out in the

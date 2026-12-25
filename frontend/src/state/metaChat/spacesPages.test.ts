@@ -61,6 +61,31 @@ describe('openSpacesPage', () => {
     expect(events).toEqual([{ type: OPEN_WORKSPACE_HOME_EVENT, detail: { workspaceId: 'ws-r', backendConnectionId: 'local' } }]);
   });
 
+  it('opens a page, a workspace home too, beside the pane it was asked from, and shows the block there', async () => {
+    document.body.innerHTML = '<div data-block-id="b-1"></div>'
+      + '<div data-native-page-pane data-page-id="pg-r" data-workspace-id="ws-r" data-backend-connection-id="local"><div data-block-id="b-1"></div></div>';
+    const [elsewhere, inPane] = [...document.querySelectorAll<HTMLElement>('[data-block-id]')];
+    elsewhere.scrollIntoView = vi.fn();
+    inPane.scrollIntoView = vi.fn();
+    resetSpacesPagesForTests({ home: { id: 'pg-home', title: 'Home' }, workspaces: { 'ws-r': 'pg-ws-home' } });
+    const beside = vi.fn();
+    fetchPage.mockResolvedValue({ id: 'pg-r', workspaceId: 'ws-r', title: 'Release' });
+    expect(await openSpacesPage({ pageId: 'pg-r', blockId: 'b-1', beside })).toBe('opened');
+    expect(inPane.scrollIntoView).toHaveBeenCalled();
+    expect(elsewhere.scrollIntoView).not.toHaveBeenCalled();
+    fetchPage.mockResolvedValue({ id: 'pg-ws-home', workspaceId: 'ws-r', title: 'Rabbit holes' });
+    expect(await openSpacesPage({ pageId: 'pg-ws-home', beside })).toBe('opened');
+    expect(beside.mock.calls).toEqual([
+      [{ pageId: 'pg-r', workspaceId: 'ws-r', backendConnectionId: 'local', title: 'Release' }],
+      [{ pageId: 'pg-ws-home', workspaceId: 'ws-r', backendConnectionId: 'local', title: 'Rabbit holes' }],
+    ]);
+    expect(events).toEqual([]);
+    // The Spaces Home has no pane form.
+    expect(await openSpacesPage({ pageId: 'pg-home', beside })).toBe('opened');
+    expect(beside).toHaveBeenCalledTimes(2);
+    expect(events).toEqual([{ type: 'michi:nav-page', detail: { page: 'spaces' } }]);
+  });
+
   it('reads the home ids before deciding, when nothing in the window has read them yet', async () => {
     fetchPage.mockResolvedValue({ id: 'pg-home', workspaceId: 'sys' });
     vi.stubGlobal('fetch', vi.fn((url: string) => Promise.resolve(new Response(JSON.stringify(url.endsWith('/workspaces')

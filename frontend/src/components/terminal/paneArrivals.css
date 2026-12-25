@@ -1,8 +1,9 @@
 /* PaneArrivalTabs: background branches that opened off screen, pinned to the
    strip's right edge until their pane is focused or scrolled into view.
    Centred on the edge: the top right is where the thread completion notice
-   for that same branch appears. Pane chrome, not a floating card: square,
-   hairline, no shadow; the raised surface alone separates it from the text. */
+   for that same branch appears. The card itself is the notices' edge card
+   (index.css, .shell-notice): its surface, edge, corners and shadow, and its
+   head of icon, title and count. */
 .pane-arrivals {
   position: absolute;
   top: 0;
@@ -17,55 +18,35 @@
 }
 .pane-arrivals__list {
   pointer-events: auto;
-  position: relative;
   width: 264px;
   max-width: calc(100% - 24px);
-  border: 1px solid var(--term-line);
-  border-right: 0;
-  background: var(--term-float-bg, var(--term-surface));
-  font-family: var(--ui-font);
+  box-sizing: border-box;
+  padding: 12px 14px 8px 16px;
+  font-size: var(--fs-md);
 }
-/* Straight accent tick, like the sidebar's active row. It is its own edge, so
-   no corner radius can bend it. */
-.pane-arrivals__list::before {
-  content: '';
-  position: absolute;
-  top: -1px;
-  bottom: -1px;
-  left: -1px;
-  width: 2px;
-  background: var(--term-accent);
+.pane-arrivals__mark,
+.pane-arrivals__count { color: var(--term-mid); }
+/* The rows under the head: a row's fill reaches 6px into the card's padding. */
+.pane-arrivals__rows {
+  margin: 8px -6px 0;
+  padding-top: 4px;
+  border-top: 1px solid var(--term-line);
 }
-.pane-arrivals__head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  height: 24px;
-  padding: 0 12px 0 14px;
-  color: var(--term-muted);
-  font-size: var(--fs-xs);
-  font-weight: 600;
-  letter-spacing: var(--ls-caps);
-  text-transform: uppercase;
-}
-.pane-arrivals__count { letter-spacing: 0; font-variant-numeric: tabular-nums; }
 .pane-arrival {
   display: flex;
   align-items: center;
   gap: 8px;
   width: 100%;
-  height: 30px;
-  padding: 0 12px 0 14px;
+  min-height: 26px;
+  padding: 0 6px;
   border: 0;
-  border-top: 1px solid var(--term-line);
+  border-radius: var(--ui-radius-sm);
   background: transparent;
-  color: var(--term-mid);
+  color: var(--term-fg);
   font: inherit;
-  font-family: var(--ui-font);
-  font-size: var(--fs-md);
   text-align: left;
   cursor: pointer;
-  transition: background var(--t-quick) var(--t-ease), color var(--t-quick) var(--t-ease);
+  transition: background var(--t-quick) var(--t-ease);
 }
 .pane-arrivals__list[inert] { pointer-events: none; }
 .pane-arrival__title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -74,5 +55,5 @@
 .pane-arrival--more { color: var(--term-muted); font-size: var(--fs-sm); }
 .pane-arrival:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
 @media (hover: hover) and (pointer: fine) {
-  .pane-arrival:hover { background: var(--term-hover-bg, var(--term-alt)); color: var(--term-fg); }
+  .pane-arrival:hover { background: var(--term-hover-bg, var(--term-alt)); }
 }

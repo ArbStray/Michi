@@ -69,8 +69,7 @@ A rule that can fail belongs in a test or lint rule, not here
   unavoidable one, the script's `--accept-new "<reason>"` or a
   `Golden-Change: approved <reason>` commit line carries the reason.
 - Dev launchers and packaging are not test commands. `npm run electron:build`
-  replaces the installed macOS app; run it only when asked to install. Agents
-  run `scripts/nightly-validate.mjs` only with `--dry-run`.
+  replaces the installed macOS app; run it only when asked to install.
 - Screenshots: wait for content, layout and animations to settle, and for
   `document.fonts.ready` when fonts matter. For flicker, streaming, long-press
   and motion keep the observation window and frame cadence.

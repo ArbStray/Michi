@@ -217,10 +217,11 @@ describe('TerminalShell: Bot mode on a phone', () => {
     expect(isDashboardUncovered(), 'the Dashboard is another page').toBe(false);
     fireEvent.click(screen.getByRole('button', { name: 'toggle sidebar' }));
     expect(screen.getByRole('navigation', { name: 'Areas' })).toBeTruthy();
-    expect(isPageUncovered(), 'under the drawer').toBe(false);
+    // Covered once the drawer has slid in, uncovered once it has slid out (TerminalShell's drawerCovers).
+    await waitFor(() => expect(isPageUncovered(), 'under the drawer').toBe(false));
     act(() => backTarget()?.back());
     await waitFor(() => expect(screen.queryByRole('navigation', { name: 'Areas' })).toBeNull());
-    expect(isPageUncovered()).toBe(true);
+    await waitFor(() => expect(isPageUncovered()).toBe(true));
   });
 
   it('offers Bots among the drawer’s areas and closes the drawer on a choice in Bot mode', async () => {

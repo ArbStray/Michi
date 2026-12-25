@@ -1,6 +1,6 @@
 import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
 import { installMockApi } from '../fixtures/mockApi';
-import { openArea } from '../fixtures/shell';
+import { openArea, shownPhoneDrawer } from '../fixtures/shell';
 
 // Phone layouts on a touch screen: Scheduled rows, Settings, Explore further,
 // the tap targets under messages and in the sidebar, the drawer's folder rows
@@ -212,7 +212,7 @@ test('message actions, follow-up toggle and sidebar row buttons are finger-sized
   await expect(row).toHaveAttribute('aria-expanded', expanded === 'true' ? 'false' : 'true');
   await expect(sidebar).toBeVisible();
   await title.tap();
-  await expect(sidebar).toBeHidden();
+  await expect(shownPhoneDrawer(page)).toHaveCount(0);
   await expect(page.locator('.terminal-pane[data-node-id="root"]')).toBeVisible();
 });
 
@@ -245,14 +245,14 @@ test('the drawer opens the conversation on screen; a tap only opens a thread, it
   await row('plan').locator('[data-card-caret]').tap();
   await expect(row('plan')).toHaveAttribute('aria-expanded', 'false');
   await row('plan').getByText('Release plan', { exact: true }).tap();
-  await expect(sidebar).toBeHidden();
+  await expect(shownPhoneDrawer(page)).toHaveCount(0);
   await expect(page.locator('.terminal-pane[data-node-id="plan"]')).toBeVisible();
   await openDrawer();
   await expect(row('plan')).toHaveAttribute('aria-expanded', 'true');
   await expect(row('root')).toHaveAttribute('aria-expanded', 'false');
   // Left again, it is still folded: the tap that opened it set nothing.
   await row('root').getByText('Tool results', { exact: true }).tap();
-  await expect(sidebar).toBeHidden();
+  await expect(shownPhoneDrawer(page)).toHaveCount(0);
   await openDrawer();
   await expect(row('plan')).toHaveAttribute('aria-expanded', 'false');
   await expect(row('root')).toHaveAttribute('aria-expanded', 'true');

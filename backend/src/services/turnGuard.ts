@@ -11,10 +11,12 @@
  *   (`threadMessage`), or the first message of a conversation Michi started
  *   (start_conversation notes it before the turn starts, and a followed
  *   delegation the user has not written in says so durably). These are the
- *   "work conversations": they run without asking whatever the chat's mode,
- *   except a dangerous call that leaves the machine (a push, a deploy, a code
- *   review or its comments, a message or email), which asks even in Trust or
- *   YOLO.
+ *   "work conversations". In Trust and YOLO they follow the mode as the
+ *   user's own turns do, so nothing there asks (owner 2026-12-23,
+ *   guardForApprovals). In Ask they run without asking, except a dangerous
+ *   call that leaves the machine (a push, a deploy, a code review or its
+ *   comments, a message or email) and a start of other work. A Bot's
+ *   conversation keeps those asks in every mode.
  * - outsideContent: the turn holds Companion material (turnTrust
  *   activeCompanionTaint: its own reads, or what its live session took in
  *   earlier), or read web pages, another MCP server's results or content
@@ -52,10 +54,11 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { isChatPermissionMode, type ChatPermissionMode } from 'michi-shared';
 import { activeCompanionTaint, activeTurnTrust, getTurnTrust, recordUntrustedSource, turnTaintOf, type TrustSource, type TurnRef } from './turnTrust';
-import { openDbOrNull } from './db';
+import { openDbOrNull, prepareCached } from './db';
 import { assistantPurposeOf } from '../assistant/identity';
 import { log } from './logger';
 import { resolveChatPermissionMode } from './chatPermissions';
+import { isBotNode } from './bots/nodeRows';
 
 /** A plan v2 step's rules (see workflowStep above). */
 export interface WorkflowStepGuard {
@@ -165,15 +168,15 @@ export function __resetTurnGuard(): void {
 
 interface TurnRow { turn_id: string; user_message_id: string | null }
 
-function runningTurn(db: DatabaseSync, nodeId: string): TurnRow | null {
-  const row = db.prepare("SELECT turn_id, user_message_id FROM turns WHERE node_id = ? AND status = 'active' ORDER BY started_at DESC, rowid DESC LIMIT 1")
+function runningTurn(nodeId: string): TurnRow | null {
+  const row = prepareCached("SELECT turn_id, user_message_id FROM turns WHERE node_id = ? AND status = 'active' ORDER BY started_at DESC, rowid DESC LIMIT 1")
     .get(nodeId) as unknown as TurnRow | undefined;
   return row ?? null;
 }
 
-function messageMetadata(db: DatabaseSync, nodeId: string, messageId: string | null): Record<string, unknown> | null {
+function messageMetadata(nodeId: string, messageId: string | null): Record<string, unknown> | null {
   if (!messageId) return null;
-  const row = db.prepare('SELECT metadata FROM messages WHERE id = ? AND node_id = ?').get(messageId, nodeId) as { metadata: string | null } | undefined;
+  const row = prepareCached('SELECT metadata FROM messages WHERE id = ? AND node_id = ?').get(messageId, nodeId) as { metadata: string | null } | undefined;
   if (!row?.metadata) return null;
   try {
     const parsed = JSON.parse(row.metadata) as unknown;
@@ -195,10 +198,10 @@ function sentByMichi(metadata: Record<string, unknown> | null): boolean {
  * wakes are not the user's: a continued turn keeps the rules of the turn it
  * continues, and a wake turn those of the chat.
  */
-function followedWorkConversation(db: DatabaseSync, nodeId: string): boolean {
-  const followed = db.prepare("SELECT 1 FROM companion_delegations WHERE node_id = ? AND state = 'following' LIMIT 1").get(nodeId);
+function followedWorkConversation(nodeId: string): boolean {
+  const followed = prepareCached("SELECT 1 FROM companion_delegations WHERE node_id = ? AND state = 'following' LIMIT 1").get(nodeId);
   if (!followed) return false;
-  const human = db.prepare(`SELECT COUNT(*) AS n FROM messages WHERE node_id = ? AND role = 'user'
+  const human = prepareCached(`SELECT COUNT(*) AS n FROM messages WHERE node_id = ? AND role = 'user'
       AND (metadata IS NULL OR NOT json_valid(metadata)
         OR (json_extract(metadata, '$.companionSend') IS NULL AND json_extract(metadata, '$.threadMessage') IS NULL
           AND json_extract(metadata, '$.autoContinue') IS NULL AND json_extract(metadata, '$.agentRunWake') IS NULL
@@ -212,19 +215,18 @@ function followedWorkConversation(db: DatabaseSync, nodeId: string): boolean {
  * follows, which the user has not written in. False when it cannot be read.
  */
 export function isMichiWorkConversation(nodeId: string): boolean {
-  const db = openDbOrNull();
-  if (!db || !nodeId) return false;
+  if (!openDbOrNull() || !nodeId) return false;
   try {
-    return followedWorkConversation(db, nodeId);
+    return followedWorkConversation(nodeId);
   } catch {
     return false;
   }
 }
 
-function michiDriven(db: DatabaseSync, nodeId: string, turn: TurnRow | null): boolean {
+function michiDriven(nodeId: string, turn: TurnRow | null): boolean {
   if (turn && notedStarts.get(nodeId) === turn.turn_id) return true;
-  if (turn && sentByMichi(messageMetadata(db, nodeId, turn.user_message_id))) return true;
-  return followedWorkConversation(db, nodeId);
+  if (turn && sentByMichi(messageMetadata(nodeId, turn.user_message_id))) return true;
+  return followedWorkConversation(nodeId);
 }
 
 /**
@@ -239,7 +241,7 @@ export function isMichiDrivenTurn(nodeId: string, turnId: string): boolean {
   try {
     const row = db.prepare('SELECT turn_id, user_message_id FROM turns WHERE turn_id = ? AND node_id = ?')
       .get(turnId, nodeId) as unknown as TurnRow | undefined;
-    return michiDriven(db, nodeId, row ?? { turn_id: turnId, user_message_id: null });
+    return michiDriven(nodeId, row ?? { turn_id: turnId, user_message_id: null });
   } catch {
     return true;
   }
@@ -300,6 +302,14 @@ function workflowStepOf(db: DatabaseSync, nodeId: string, turnId: string): Workf
   };
 }
 
+/** The mode the chat's turns run under, global setting first, as its workspace's owner has it; Ask when it is no mode. */
+function modeOf(db: DatabaseSync, nodeId: string): ChatPermissionMode {
+  const owner = db.prepare('SELECT w.owner_user_id FROM nodes n JOIN workspaces w ON w.id = n.workspace_id WHERE n.id = ?')
+    .get(nodeId) as { owner_user_id?: unknown } | undefined;
+  const mode = resolveChatPermissionMode(nodeId, typeof owner?.owner_user_id === 'string' ? owner.owner_user_id : null);
+  return isChatPermissionMode(mode) ? mode : 'ask';
+}
+
 /**
  * A script workflow's thread step (services/workflows/executors/threadExecutor.ts):
  * the turn's thread_key is its role, whose access the run resolved
@@ -320,12 +330,9 @@ function scriptThreadStepOf(db: DatabaseSync, nodeId: string, runId: string, rol
     : slash > 0 ? own(own(state?.nestedRoles, role.slice(0, slash)), role.slice(slash + 1))
       : own(plan.roles, role);
   const access = own(resolved, 'access');
-  const owner = db.prepare('SELECT w.owner_user_id FROM nodes n JOIN workspaces w ON w.id = n.workspace_id WHERE n.id = ?')
-    .get(nodeId) as { owner_user_id?: unknown } | undefined;
-  const autonomy = resolveChatPermissionMode(nodeId, typeof owner?.owner_user_id === 'string' ? owner.owner_user_id : null);
   return {
     access: access === 'write' ? 'write' : 'read-only',
-    autonomy: isChatPermissionMode(autonomy) ? autonomy : 'ask',
+    autonomy: modeOf(db, nodeId),
     runId,
     stepId: role,
   };
@@ -374,12 +381,12 @@ export function turnGuard(nodeId: string | null | undefined): TurnGuard {
   // null until the running turn is read: until then it may be a step.
   let step: WorkflowStepGuard | undefined | null = null;
   try {
-    const turn = runningTurn(db, nodeId);
+    const turn = runningTurn(nodeId);
     step = turn ? workflowStepOf(db, nodeId, turn.turn_id) : undefined;
     const companion = activeCompanionTaint(nodeId) !== null;
     const trust = activeTurnTrust(nodeId);
     const readOutside = companion || (trust?.sources ?? []).some(outsideSource);
-    const driven = michiDriven(db, nodeId, turn);
+    const driven = michiDriven(nodeId, turn);
     const sourced = driven && (companion || passedInContent(db, nodeId));
     const guard = driven || readOutside ? { michiDriven: driven, outsideContent: readOutside, outsideSourced: sourced, background: false } : UNGUARDED;
     return step ? { ...guard, workflowStep: step } : guard;
@@ -389,5 +396,27 @@ export function turnGuard(nodeId: string | null | undefined): TurnGuard {
     });
     const unread = step === null ? unreadableStep(null, null) : step;
     return unread ? { ...FAIL_CLOSED, workflowStep: unread } : FAIL_CLOSED;
+  }
+}
+
+/**
+ * The guard as approvals read it (owner 2026-12-23): a turn Michi drove asks
+ * for what the user's own turn would, so in Trust or YOLO it is unguarded,
+ * and Ask is how the user has its outbound calls and starts of other work
+ * ask. Every gate reads this one: the runtime port and Pi
+ * (permissionPolicy.chatTurnGuard), the MCP dispatch
+ * (taintedToolGate.taintedMichiToolGate) and a Run's snapshot
+ * (agentRunsRepository). Unchanged for a check-in, a workflow step (its lane
+ * rules read the mode), a Bot's conversation (its outbound calls always ask),
+ * and a turn or mode that cannot be read (fail closed).
+ */
+export function guardForApprovals(nodeId: string, guard: TurnGuard): TurnGuard {
+  if (!guard.michiDriven || guard.background || guard.workflowStep || guard.purposeUnreadable || guard === FAIL_CLOSED) return guard;
+  const db = openDbOrNull();
+  if (!db) return guard;
+  try {
+    return isBotNode(nodeId) || modeOf(db, nodeId) === 'ask' ? guard : { ...guard, michiDriven: false, outsideSourced: false };
+  } catch {
+    return guard;
   }
 }

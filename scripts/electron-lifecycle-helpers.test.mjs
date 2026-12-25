@@ -398,7 +398,7 @@ test('the service environment is the fixed loopback settings plus an allowlist o
   assert.deepEqual(spec, {
     label: 'com.michi.backend',
     program: '/opt/helper',
-    args: ['/srv/server.js'],
+    args: ['--max-semi-space-size=8', '/srv/server.js'],
     env: {
       ELECTRON_RUN_AS_NODE: '1', PORT: '51234', MICHI_LOG_DIR: '/logs', MICHI_BIND_HOST: '127.0.0.1',
       MICHI_REMOTE_ACCESS: '0', MICHI_SERVICE_MODE: '1', MICHI_SERVICE_BUILD: '1.0.0-1',

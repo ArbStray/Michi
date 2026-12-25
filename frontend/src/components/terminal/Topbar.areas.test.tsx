@@ -29,10 +29,10 @@ beforeEach(() => { window.localStorage.clear(); });
 describe('Settings and Scheduled topbar', () => {
   it('reads Scheduled › Meta agent · Maintain Spaces on its page, and Scheduled alone on the job list', () => {
     const view = renderTopbar({ page: 'scheduled', areaCrumb: 'Meta agent · Maintain Pages' });
-    expect(crumb()).toBe('SCHEDULED›Meta agent · Maintain Pages');
+    expect(crumb()).toBe('Scheduled›Meta agent · Maintain Pages');
     view.unmount();
     renderTopbar({ page: 'scheduled' });
-    expect(crumb()).toBe('SCHEDULED');
+    expect(crumb()).toBe('Scheduled');
   });
 
   it('reads Bots alone in Bot mode: no thread title, and none of the workspace’s pane controls', () => {
@@ -40,7 +40,7 @@ describe('Settings and Scheduled topbar', () => {
     expect(screen.getByRole('button', { name: /^(Artifacts|Pages)$/ }), 'the Dashboard has them').toBeTruthy();
     view.unmount();
     renderTopbar({ page: 'bots' });
-    expect(crumb()).toBe('BOTS');
+    expect(crumb()).toBe('Bots');
     // The Dashboard's pane, Browser and Artifacts controls act on its panes, which Bot mode does not show.
     expect(screen.queryByRole('button', { name: /^(Artifacts|Pages)$/ })).toBeNull();
   });

@@ -49,11 +49,6 @@ export function displayedPermissionChoice(choice: ChatPermissionChoice, supports
   return displayedPermissionMode(choice, supportsYolo);
 }
 
-/** Preserve saved choices; present legacy YOLO as its equivalent on this runtime. */
-export function chatPermissionModeForRuntime(mode: ChatPermissionMode, runtimeId: string, declared: DeclaredFullAccess = {}): ChatPermissionMode {
-  return displayedPermissionMode(mode, supportsChatYolo(runtimeId, declared));
-}
-
 /** Runtimes whose Backend reports Approve for me (Kiro V3, Pi). */
 export function approveForMeRuntimeIds(status: Pick<AgentStatus, 'availableRuntimes'> | null | undefined): string[] {
   return (status?.availableRuntimes ?? []).filter((runtime) => runtime.approveForMe === true).map((runtime) => runtime.id);

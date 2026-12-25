@@ -389,7 +389,7 @@ export async function openScriptChat(page: Page, run: WorkflowRunDtoV1, opts: {
       tool: opts.tool ?? PROPOSE,
       output: opts.output ?? toolOutput(proposal(run.scriptPlan?.planRevision ?? 1)),
     })],
-    prefs: { enableAgentRuns: true, enableScriptWorkflows: true },
+    prefs: { enableAgentRuns: true, enableScriptWorkflows: true, workflowsNeedApproval: true },
     custom,
   });
   await page.addInitScript((palette) => localStorage.setItem('michi:v1:prefs', JSON.stringify({ onboardingCompletedAt: 1, sidebarCollapsed: false, ...(palette ? { terminalPalette: palette } : {}) })), opts.palette);

@@ -3,10 +3,13 @@ import { installMockApi } from '../fixtures/mockApi';
 import { liveBackdropFilters } from '../fixtures/shell';
 
 // Caption cells run on beneath the top bar's right cluster. Their titles must
-// not show through its icons, and their fills (colour, focus dim, rule) give
-// way to the top bar's own surface before it, so a pane boundary never lies
-// under the icons (owner 2026-12-08). Each caption is a fill and, in a layer
-// above, a title; each layer carries a mask, and nothing in the bar is
+// not show through its icons (owner 2026-12-08), while their fills (the pane's
+// colour and focus dim) run on beneath it unmasked, so as the strip rests the
+// icons lie on the rightmost pane's colour, sunk with it when it is unfocused;
+// the line between two panes may stop there when the strip scrolls (owner
+// 2026-12-21, of the 4px gap it replaced on 2026-12-23), and the cluster draws
+// none of its own. Each caption is a fill and, in a layer above, a
+// title; the titles' layer carries a mask, and nothing in the bar is
 // filtered or reads the page behind it. On macOS a
 // backdrop or reference filter anywhere on the window puts the whole window
 // into one surface, which flickered under window glass
@@ -16,9 +19,8 @@ const STILL = '*, *::before, *::after { animation-play-state: paused !important;
 const NO_TITLES = '.pane-caption { visibility: hidden !important; }';
 const NO_FILLS = '[data-pane-caption-fills] { visibility: hidden !important; }';
 const NO_FADE = '[data-caption-titles] { -webkit-mask-image: none !important; mask-image: none !important; }';
-const NO_FILL_FADE = '[data-caption-fills-layer] { -webkit-mask-image: none !important; mask-image: none !important; }';
+const NO_CLUSTER = '.terminal-topbar-right { visibility: hidden !important; }';
 const FADE = 16;
-const FILL_FADE = 96;
 type Clip = { x: number; y: number; width: number; height: number };
 
 /** Filters anywhere on the page that would cost the window its layers, and any filter in the top bar. */
@@ -134,6 +136,11 @@ async function clips(page: Page): Promise<{ strip: Clip; cluster: Clip }> {
   });
 }
 
+/** The colour at one point of the bar, as a 1px screenshot. */
+async function pixel(page: Page, x: number, y: number, css = '', omitBackground = false) {
+  return shot(page, { x: Math.round(x), y: Math.round(y), width: 1, height: 1 }, css, omitBackground);
+}
+
 async function shot(page: Page, clip: Clip, css = '', omitBackground = false) {
   const style = css ? await page.addStyleTag({ content: css }) : null;
   const image = await page.screenshot({ clip, omitBackground });
@@ -146,7 +153,7 @@ for (const [scale, palette] of [[1, 'slate'], [2, 'slate'], [1, 'monokai']] as c
   test.describe(`${scale}x display, ${palette}`, () => {
     test.use({ deviceScaleFactor: scale });
 
-    test('titles fade out before the right cluster, their fills give way to the top bar beneath it, and nothing is filtered', async ({ page }) => {
+    test('titles fade out before the right cluster, their fills run on beneath it in the pane\'s colour, and nothing is filtered', async ({ page }) => {
       await page.setViewportSize({ width: 1440, height: 900 });
       await seedThreePanes(page, palette);
       await page.addStyleTag({ content: STILL });
@@ -171,14 +178,17 @@ for (const [scale, palette] of [[1, 'slate'], [2, 'slate'], [1, 'monokai']] as c
           const beneath = await shot(page, cluster, '', glass);
           expect(beneath.equals(await shot(page, cluster, NO_TITLES, glass)), `${where}: the cluster looks as it does over empty cells`).toBe(true);
           expect(beneath.equals(await shot(page, cluster, NO_FADE, glass)), `${where}: a title does lie beneath the cluster`).toBe(false);
-          // Beneath the icons lies the top bar's own surface, whether the
-          // cell there is sunk or not.
-          expect(beneath.equals(await shot(page, cluster, NO_FILLS, glass)), `${where}: no fill beneath the cluster`).toBe(true);
-          if (focused === 'root') {
-            expect(beneath.equals(await shot(page, cluster, NO_FILL_FADE, glass)), `${where}: a sunk fill does lie beneath the cluster`).toBe(false);
+          // Beneath the icons lies the third pane's fill, sunk or not, the
+          // same colour as where its caption begins before the cluster.
+          expect(beneath.equals(await shot(page, cluster, NO_FILLS, glass)), `${where}: a fill does lie beneath the cluster`).toBe(false);
+          const bare = `${NO_TITLES}${NO_CLUSTER}`;
+          const y = cluster.y + cluster.height / 2;
+          const own = await pixel(page, cluster.x - 20, y, bare, glass);
+          for (const x of [cluster.x + 4, cluster.x + cluster.width / 2, cluster.x + cluster.width - 2]) {
+            expect((await pixel(page, x, y, bare, glass)).equals(own), `${where}: the third pane's colour at ${Math.round(x)}`).toBe(true);
           }
-          const before = { ...strip, width: cluster.x - FILL_FADE - strip.x };
-          expect((await shot(page, before, '', glass)).equals(await shot(page, before, `${NO_FADE}${NO_FILL_FADE}`, glass)), `${where}: captions before the fades are as drawn`).toBe(true);
+          const before = { ...strip, width: cluster.x - FADE - strip.x };
+          expect((await shot(page, before, '', glass)).equals(await shot(page, before, NO_FADE, glass)), `${where}: captions before the fade are as drawn`).toBe(true);
         }
       }
     });
@@ -204,7 +214,7 @@ test('the fade stays at the cluster while the titles scroll beneath it, with not
   }
 });
 
-test('a boundary between a focused and a sunk pane stops beneath the cluster: neither fill nor rule shows there', async ({ page }) => {
+test('a boundary between a focused and a sunk pane stops beneath the cluster: their fills and the line between them show there', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await seedThreePanes(page, 'black');
   await page.addStyleTag({ content: STILL });
@@ -228,8 +238,24 @@ test('a boundary between a focused and a sunk pane stops beneath the cluster: ne
   })).toBe(true);
   const { cluster } = await clips(page);
   const beneath = await shot(page, cluster);
-  expect(beneath.equals(await shot(page, cluster, NO_FILLS)), 'the cluster looks as it does over no fills').toBe(true);
-  expect(beneath.equals(await shot(page, cluster, NO_FILL_FADE)), 'the boundary and its rule do lie beneath the cluster').toBe(false);
+  expect(beneath.equals(await shot(page, cluster, NO_FILLS)), 'fills do lie beneath the cluster').toBe(false);
+  // Accepted by the owner (2026-12-21, of the gap; a 1px line since 2026-12-23): the line between the two panes
+  // lies under the icons. It is the line between the panes below, and either side is its pane's fill.
+  const seam = await page.evaluate(() => {
+    const fill = (id: string) => document.querySelector(`[data-pane-caption-fill="${id}"]`)!.getBoundingClientRect();
+    return { left: fill('second').right, right: fill('third').left };
+  });
+  expect(seam.right - seam.left).toBe(1);
+  const bare = `${NO_TITLES}${NO_CLUSTER}`;
+  const y = cluster.y + cluster.height / 2;
+  const line = await pixel(page, seam.left, y, bare);
+  expect(line.equals(await pixel(page, seam.left, 300, bare)), 'the line in the bar is the line below it').toBe(true);
+  expect(line.equals(await pixel(page, seam.left, 2, bare)), 'the line runs to the window\'s top').toBe(true);
+  expect(line.equals(await pixel(page, seam.left - 2, y, bare)), 'the focused fill is not the line').toBe(false);
+  expect(line.equals(await pixel(page, seam.right + 2, y, bare)), 'the sunk fill is not the line').toBe(false);
+  // It is the frame's line, not the frame: with the line unpainted the frame shows there instead.
+  const NO_LINE = '.terminal-dashboard > [data-node-id], [data-pane-caption-fill] { box-shadow: none !important; }';
+  expect(line.equals(await pixel(page, seam.left, y, `${bare}${NO_LINE}`)), 'the line is painted over the frame').toBe(false);
 });
 
 test('captions stay whole when a docked panel puts the cluster beyond them', async ({ page }) => {

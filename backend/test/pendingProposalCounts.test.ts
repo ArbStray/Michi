@@ -103,6 +103,19 @@ test('large page sets use bounded batches and count shared proposals across batc
   assert.ok(statements.every((sql) => (sql.match(/\?/g) ?? []).length < 999), 'each batch stays below conservative SQLite variable limits');
 });
 
+test('pending changes are found through their partial indexes, not by reading every change', (t) => {
+  insertPage('one');
+  const database = getDb();
+  const prepare = database.prepare.bind(database);
+  const statements: string[] = [];
+  const spy = t.mock.method(database, 'prepare', (sql: string) => { statements.push(sql); return prepare(sql); });
+  pendingProposalCounts(['one']);
+  spy.mock.restore();
+  const plan = (prepare(`EXPLAIN QUERY PLAN ${statements[0]}`).all('one') as Array<{ detail: string }>).map((row) => row.detail).join('\n');
+  assert.match(plan, /USING INDEX idx_page_changes_page_pending/);
+  assert.match(plan, /USING INDEX idx_page_changes_database_pending/);
+});
+
 test('home summaries batch live visible pages while preserving hidden, deleted and owner boundaries', (t) => {
   insertPage('home', 'ws', 'alice', true);
   for (const workspace of ['hidden', 'deleted-home', 'missing-home', 'archived', 'deleted', 'purged', 'system']) {

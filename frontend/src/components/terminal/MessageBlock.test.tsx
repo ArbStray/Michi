@@ -312,6 +312,13 @@ describe('MessageBlock — answer meta line', () => {
     expect(title).toContain('12.5% context used');
   });
 
+  it('keeps the word "tokens" in a part of its own, which a phone leaves to screen readers', () => {
+    const { getByTestId, rerender } = render(<MessageBlock {...answerProps} m={answer} usageInfo={{ totalTokens: 46_000 }} />);
+    expect(getByTestId('turn-usage').querySelector('.t-answer-meta__unit')?.textContent).toBe(' tokens');
+    rerender(<MessageBlock {...answerProps} m={answer} usageInfo={{ charge: { amount: 0.5, unit: 'USD', provenance: 'provider_reported' } }} />);
+    expect(getByTestId('turn-usage').querySelector('.t-answer-meta__unit')).toBeNull();
+  });
+
   it('is one 12px line: copy, retry and branch, then time · tokens, and no speaker line above the answer', () => {
     const { container, getByRole, queryByRole } = render(
       <MessageBlock {...answerProps} m={answer} usageInfo={{ totalTokens: 46_000 }} />,

@@ -19,7 +19,7 @@ import { AgentRunInteractions } from '../src/agents/runs/agentRunInteractions';
 import { AgentRunEventBus } from '../src/agents/runs/agentRunEventBus';
 import { grantChatTool, writeChatPermissionSettings, writeNodePermissionMode } from '../src/services/chatPermissions';
 import { inheritedRunPermissions, snapshotChatPermissions } from '../src/agents/runs/inheritedPermissions';
-import { UNGUARDED } from '../src/services/turnGuard';
+import { UNGUARDED, noteMichiStartedTurn } from '../src/services/turnGuard';
 import { AgentRunCoordinator } from '../src/agents/runs/agentRunCoordinator';
 import type { AgentRunCoordinatorPorts, AgentRunExecutionOutcome, AgentRunHandle } from '../src/agents/runs/ports';
 import { RuntimeRunExecutor } from '../src/agents/runs/runtimeRunExecutor';
@@ -112,6 +112,22 @@ describe('AgentRunsRepository', () => {
     getDb().exec("UPDATE turns SET status = 'completed', completed_at = 2 WHERE turn_id = 'turn'");
     const stale = repository.createRun({ ...input, operationId: 'stale' });
     assert.equal(repository.getInheritedPermissions('owner-a', stale.id), null);
+  });
+
+  test('a Run of a turn Michi drove keeps that turn’s guard in Ask, and only the mode in Trust or YOLO', () => {
+    getDb().exec(`INSERT INTO nodes (id, workspace_id, kind, status, minimized, spawned_by_agent, created_at)
+      VALUES ('chat', 'ws-a', 'chat', 'idle', 0, 0, 1);
+      INSERT INTO messages (id, node_id, role, content, seq, created_at) VALUES ('reply', 'chat', 'assistant', '', 0, 1);
+      INSERT INTO turns (turn_id, node_id, assistant_message_id, status, last_seq, started_at, updated_at)
+      VALUES ('turn', 'chat', 'reply', 'active', 0, 1, 1)`);
+    noteMichiStartedTurn('chat', 'turn');
+    const repository = repo();
+    for (const [mode, guard] of [['ask', 'work'], ['trust', 'none'], ['yolo', 'none']] as const) {
+      writeNodePermissionMode('chat', mode, 'owner-a');
+      const run = repository.createRun({ ...createInput(`driven-${mode}`), invocationMode: AgentRunInvocationMode.Delegated,
+        parentNodeId: 'chat', parentTurnId: 'turn', parentMessageId: 'reply' });
+      assert.deepEqual(repository.getInheritedPermissions('owner-a', run.id), { mode, grants: [], guard });
+    }
   });
 
   test('guarded parent turns and legacy records constrain delegated calls in every permission mode', () => {
@@ -867,7 +883,7 @@ describe('AgentRunsRepository', () => {
     const read = runs.getRun('owner-a', run.id)!;
     assert.deepEqual({ parentRunId: read.parentRunId, parentAttemptId: read.parentAttemptId, parentNodeId: read.parentNodeId,
       parentTurnId: read.parentTurnId, parentMessageId: read.parentMessageId, parentToolCallId: read.parentToolCallId }, none);
-    assert.deepEqual(runs.listCheckoutCandidates('owner-a', 'ws-a', 10, null).map((candidate) => candidate.id), [run.id]);
+    assert.deepEqual(runs.listCheckoutCandidates('owner-a', 'ws-a', 10, null).map((row) => ({ ...row })), [{ id: run.id, cwd: '/tmp/run-wt' }]);
     assert.deepEqual(runs.listTtlCandidates('owner-a', 'ws-a', 10).map((candidate) => candidate.id), [run.id]);
   });
 
@@ -883,6 +899,50 @@ describe('AgentRunsRepository', () => {
     assert.deepEqual(runs.listTtlCandidates('owner-a', 'ws-a', 10).map((run) => run.id), [good.id, later.id]);
     // A full page still reads on past the row it left out, so paging does not stop early.
     assert.deepEqual(runs.listRuns('owner-a', { version: 1, workspaceId: 'ws-a', limit: 2 }).map((run) => run.id), [good.id, later.id]);
+  });
+
+  test('a listed Run is the Run read alone, page by page in id order', () => {
+    const runs = repo();
+    const ids = ['a', 'b', 'c'].map((op) => runs.createRun({ ...createInput(op), title: `Title ${op}` }).id);
+    getDb().prepare(`UPDATE agent_runs SET status = 'completed', completed_at = 2, archived_at = 3, expires_at = 5, events_cleared_at = 4,
+      service_tier = '{"requested":"ultrafast","actual":null}' WHERE id = ?`).run(ids[1]);
+    const page = (limit: number, cursor?: string) => runs.listRuns('owner-a', { version: 1, workspaceId: 'ws-a', includeArchived: true, limit, cursor });
+    const listed = [...page(2), ...page(2, [...ids].sort()[1])];
+    assert.deepEqual(listed, [...ids].sort().map((id) => runs.getRun('owner-a', id)));
+    const { title, eventsClearedAt, archivedAt, serviceTier } = listed.find((run) => run.id === ids[1])!;
+    assert.deepEqual({ title, eventsClearedAt, archivedAt, serviceTier },
+      { title: 'Title b', eventsClearedAt: 4, archivedAt: 3, serviceTier: { requested: 'ultrafast', actual: null } });
+  });
+
+  test('a lean list leaves out the capabilities a Run resolved to, and nothing else', () => {
+    const runs = repo();
+    const entry = { kind: 'tool' as const, id: 'read', revision: '1', schemaHash: HASH, contentHash: null, configHash: HASH, publicConfig: {}, credentialBindingIds: [] };
+    const run = runs.createRun({ ...createInput('caps'), effectiveDefinition: { ...effectiveDefinition, capabilitySnapshot: { version: 1, entries: [entry] } } });
+    const [whole] = runs.listRuns('owner-a', { version: 1, workspaceId: 'ws-a' });
+    assert.equal(whole.effectiveDefinition.capabilitySnapshot.entries.length, 1);
+    const [lean] = runs.listRuns('owner-a', { version: 1, workspaceId: 'ws-a', lean: true });
+    assert.deepEqual(lean, { ...whole, effectiveDefinition: { ...whole.effectiveDefinition, capabilitySnapshot: { version: 1, entries: [] } } });
+    assert.deepEqual(runs.getRun('owner-a', run.id), whole);
+  });
+
+  test('a list of what changed since a time brings new, changed and cleared Runs, and those just before it', () => {
+    now = 1_000_000;
+    const runs = repo();
+    const [quiet, archived, cleared, recent] = ['quiet', 'archived', 'cleared', 'recent'].map((op) => runs.createRun(createInput(op)).id);
+    getDb().prepare("UPDATE agent_runs SET status = 'completed', completed_at = 2, updated_at = 500000").run();
+    getDb().prepare('UPDATE agent_runs SET updated_at = ? WHERE id = ?').run(now - 60_000, recent);
+    getDb().prepare('UPDATE agent_runs SET updated_at = ? WHERE id = ?').run(now - 60_001, quiet);
+    const since = now;
+    now += 100_000;
+    assert.equal(runs.archiveRun('owner-a', archived), true);
+    // As pruneAgentRunEvents marks it: updated_at stays.
+    getDb().prepare('UPDATE agent_runs SET events_cleared_at = ? WHERE id = ?').run(now, cleared);
+    const created = runs.createRun(createInput('created')).id;
+    const listed = (changedSince?: number) => runs.listRuns('owner-a', { version: 1, workspaceId: 'ws-a', includeArchived: true, changedSince })
+      .map((run) => run.id).sort();
+    assert.deepEqual(listed(since), [archived, cleared, created, recent].sort());
+    assert.deepEqual(listed(), [archived, cleared, created, quiet, recent].sort());
+    assert.deepEqual(listed(now + 60_001), []);
   });
 
   test('a Watch row that does not parse is left out of a recovery page, which still reads on past it', () => {

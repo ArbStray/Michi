@@ -105,14 +105,16 @@ test('the running spinner rotates without laying out the page each frame', async
   try {
     await client.send('Performance.enable');
     const before = await client.send('Performance.getMetrics');
-    const first = await spinner.evaluate(el => getComputedStyle(el).transform);
-    await page.waitForTimeout(1000);
-    const last = await spinner.evaluate(el => getComputedStyle(el).transform);
+    const turning = spinner.locator('..');
+    const first = await turning.evaluate(el => getComputedStyle(el).transform);
+    // Not a whole turn, which would end on the angle it began at.
+    await page.waitForTimeout(1300);
+    const last = await turning.evaluate(el => getComputedStyle(el).transform);
     const after = await client.send('Performance.getMetrics');
     const layouts = (metrics: typeof before.metrics) => metrics.find(metric => metric.name === 'LayoutCount')!.value;
     expect(layouts(after.metrics) - layouts(before.metrics), 'an idle spinner must not relayout the document each frame').toBeLessThan(8);
-    expect(last, 'the visible SVG still rotates').not.toBe(first);
-    expect(await spinner.locator('g').evaluate(el => getComputedStyle(el).animationName)).toBe('none');
+    expect(last, 'the visible spinner still rotates').not.toBe(first);
+    expect(await spinner.evaluate(el => getComputedStyle(el).animationName)).toBe('none');
   } finally {
     await client.detach();
   }

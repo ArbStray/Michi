@@ -85,17 +85,18 @@ export function renderComment(c: PendingComment): string {
     if (sel?.section) {
       locationParts.push(`section "${sel.section}"`);
     }
+    if (c.source.spot) locationParts.push(c.source.spot);
     const locationSuffix = locationParts.length > 0
       ? ` (${locationParts.join(', ')})`
       : '';
     const attribution = `From ${label} at \`${c.source.filePath}\`${locationSuffix}:`;
-    const quoted = formatQuoteBlock(preview);
     const readHint = c.source.snapshot
       ? formatFileSnapshotContext(c.source.snapshot)
       : sel?.startLine !== undefined
       ? `The full document is available at \`${c.source.filePath}\`. Read lines ${sel.startLine}-${sel.endLine ?? sel.startLine} for the exact passage.`
       : `The full document is available at \`${c.source.filePath}\`. Read it if you need more context.`;
-    const parts = [attribution, '', quoted];
+    // A note about the whole file, or a spot without words, quotes nothing.
+    const parts = preview ? [attribution, '', formatQuoteBlock(preview)] : [attribution];
     // Add prefix/suffix context lines for disambiguation
     if (sel?.prefix || sel?.suffix) {
       parts.push('');

@@ -20,6 +20,8 @@ const mocks = vi.hoisted(() => ({
   remove: vi.fn(),
   workspaces: vi.fn(),
   sync: vi.fn(),
+  getRequests: vi.fn(),
+  saveRequests: vi.fn(),
 }));
 
 vi.mock('../../../../services/api', () => ({
@@ -28,6 +30,8 @@ vi.mock('../../../../services/api', () => ({
   saveBackendConnection: mocks.save,
   deleteBackendConnection: mocks.remove,
   setBackendConnectionSettingsSync: mocks.sync,
+  getCrossMachineSettings: mocks.getRequests,
+  updateCrossMachineSettings: mocks.saveRequests,
 }));
 
 vi.mock('../../../../services/api/remoteWorkspaces', () => ({ fetchRemoteWorkspaces: mocks.workspaces }));
@@ -63,6 +67,33 @@ describe('ConnectionsPane', () => {
     mocks.remove.mockReset().mockResolvedValue(undefined);
     mocks.workspaces.mockReset().mockResolvedValue([]);
     mocks.sync.mockReset();
+    mocks.getRequests.mockReset().mockResolvedValue({ requireApproval: false });
+    mocks.saveRequests.mockReset().mockImplementation(async settings => settings);
+  });
+
+  it('lets the user opt into cross-machine approval, with the saved value on reopening', async () => {
+    const first = render(<ConnectionsPane projects={[]} />);
+    const toggle = await screen.findByRole('switch', { name: 'Ask before other machines start tasks' });
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
+    fireEvent.click(toggle);
+    await vi.waitFor(() => expect(mocks.saveRequests).toHaveBeenCalledWith({ requireApproval: true }));
+    await vi.waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('true'));
+    first.unmount();
+    mocks.getRequests.mockResolvedValue({ requireApproval: true });
+    render(<ConnectionsPane projects={[]} />);
+    expect((await screen.findByRole('switch', { name: 'Ask before other machines start tasks' })).getAttribute('aria-checked')).toBe('true');
+  });
+
+  it('keeps the saved approval setting when saving fails and lets the user retry', async () => {
+    mocks.saveRequests.mockRejectedValueOnce(new Error('Could not save cross-machine request settings.'));
+    render(<ConnectionsPane projects={[]} />);
+    const toggle = await screen.findByRole('switch', { name: 'Ask before other machines start tasks' });
+    fireEvent.click(toggle);
+    expect(await screen.findByText('Could not save cross-machine request settings.')).toBeTruthy();
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await vi.waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('true'));
+    expect(mocks.saveRequests).toHaveBeenCalledTimes(2);
   });
 
   it('keeps Local visible and validates before saving a remote backend', async () => {

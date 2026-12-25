@@ -5,8 +5,9 @@ import { fetchPage, PageApiError } from '../../services/api/pages';
 import { fetchSpacesHome, fetchWorkspaceHomes } from '../../services/api/spacesHome';
 import { loadResource, readResource, resourceKey, startResourceRead, writeResource } from '../pages/resourceCache';
 import { openNativePageRoute } from '../pages/nativePageRoute';
+import type { OpenPageBeside } from '../pages/pageBeside';
 import { requestWorkspaceHome } from '../pages/workspaceHomeNav';
-import { revealPageTarget } from '../pages/revealPageTarget';
+import { revealPageTarget, type PageRevealTarget } from '../pages/revealPageTarget';
 import { navPageEvent } from '../appEvents';
 import { namesRemoteEntity } from '../../config/backendIdentity';
 import { LOCAL_BACKEND_CONNECTION_ID } from '../../config/backendConnections';
@@ -90,6 +91,8 @@ export interface SpacesPageTarget {
   databaseId?: string;
   /** The page already on screen: opening it only scrolls to the block. */
   currentPageId?: string | null;
+  /** Opens the page in a pane instead of its own view (usePageBeside); the Spaces Home has no pane form. */
+  beside?: OpenPageBeside | null;
 }
 
 export const PAGE_DELETED_MESSAGE = 'This page has been deleted.';
@@ -103,12 +106,13 @@ function workspaceHomeOf(connectionId: string, pageId: string): string | undefin
 }
 
 /**
- * Opens a Spaces page (the Spaces Home and a workspace's home as their own views) and flashes `blockId`.
+ * Opens a Spaces page (the Spaces Home and a workspace's home as their own views, or beside the pane it was
+ * opened from) and flashes `blockId`.
  * A page that is gone shows a toast instead. Resolves to what happened.
  */
 export async function openSpacesPage(target: SpacesPageTarget): Promise<'opened' | 'deleted' | 'failed'> {
   const backendConnectionId = target.backendConnectionId ?? LOCAL_BACKEND_CONNECTION_ID;
-  const reveal = () => { if (target.blockId) revealPageTarget({ targetId: target.blockId, ...(target.databaseId ? { databaseId: target.databaseId } : {}) }, { land: 'instant' }); };
+  const reveal = (pane?: PageRevealTarget['pane']) => { if (target.blockId) revealPageTarget({ targetId: target.blockId, ...(target.databaseId ? { databaseId: target.databaseId } : {}), ...(pane ? { pane } : {}) }, { land: 'instant' }); };
   if (target.currentPageId === target.pageId) {
     // Already on screen.
     reveal();
@@ -117,9 +121,11 @@ export async function openSpacesPage(target: SpacesPageTarget): Promise<'opened'
   // A home row can name a home before anything in this window has read the home ids.
   const ids = backendConnectionId === LOCAL_BACKEND_CONNECTION_ID && homeIdsUnread() ? loadSpacesHomeIds() : null;
   let workspaceId = target.workspaceId;
+  let title: string | undefined;
   try {
     const page = await fetchPage(target.pageId, { backendConnectionId, workspaceId: workspaceId ?? '' });
     workspaceId = page?.workspaceId ?? workspaceId;
+    title = page?.title;
   } catch (error) {
     if (error instanceof PageApiError && (error.status === 404 || error.status === 410)) {
       toast(PAGE_DELETED_MESSAGE);
@@ -138,6 +144,16 @@ export async function openSpacesPage(target: SpacesPageTarget): Promise<'opened'
   const workspaceHome = workspaceHomeOf(backendConnectionId, target.pageId);
   if (backendConnectionId === LOCAL_BACKEND_CONNECTION_ID && getSpacesHomeIds().home?.id === target.pageId) {
     navPageEvent.dispatch({ page: 'spaces' });
+  } else if (target.beside) {
+    const pane = { pageId: target.pageId, workspaceId, backendConnectionId };
+    try {
+      target.beside({ ...pane, title });
+    } catch {
+      toast.error("Couldn't open this page.");
+      return 'failed';
+    }
+    reveal(pane);
+    return 'opened';
   } else if (workspaceHome) {
     requestWorkspaceHome({ workspaceId: workspaceHome, backendConnectionId });
   } else {

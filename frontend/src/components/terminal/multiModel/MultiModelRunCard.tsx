@@ -13,6 +13,7 @@ import {
   type WorkflowApprovalDto,
   type WorkflowRunDtoV1,
 } from 'michi-shared';
+import { useApprovalArm } from '../approvalArm';
 import { ToolApprovalButtons, WorkflowApprovals, toolApprovalChoices } from '../workflows/WorkflowApprovals';
 import { StepRunChildren, threadRunId, useCardRuns, workflowStepRunId } from '../workflows/StepRunChildren';
 import { roleNode } from './compareRun';
@@ -364,6 +365,7 @@ function ApprovalLine({ approval, busy, onAnswer, onOpenBranch, stop }: {
   const detail = approvalText(approval);
   const long = isLongApproval(approval);
   const toolChoices = toolApprovalChoices(approval);
+  const mayAnswer = useApprovalArm(approval.id);
   return (
     <div className="apl" role="group" aria-label={`Approval needed: ${approval.title}`} data-card-click="ignore" data-testid="mm-approval">
       <span className="ak">{approvalKindWord(approval)}</span>
@@ -388,7 +390,7 @@ function ApprovalLine({ approval, busy, onAnswer, onOpenBranch, stop }: {
               type="button"
               className={index === 0 && !long ? 'qbtn warn' : 'qbtn'}
               disabled={busy}
-              onClick={() => onAnswer(approval.id, option.optionId)}
+              onClick={(event) => { if (mayAnswer(event)) onAnswer(approval.id, option.optionId); }}
             >
               {option.name}
             </button>

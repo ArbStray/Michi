@@ -1,3 +1,4 @@
+import { emptyModelPickerPreferences, modelPickerKey } from 'michi-shared';
 import { expect, type Locator, type Page, type Route } from '@playwright/test';
 import { composerEditor } from './shell';
 import { createSpacesHomeMock } from './spacesHomeFixtures';
@@ -466,6 +467,7 @@ export async function installMockApi(page: Page, overrides: MockOverrides = {}) 
   const spacesHome = createSpacesHomeMock();
   const memory = createMemoryMock();
   const companion = createCompanionMock();
+  let modelPickerPreferences = emptyModelPickerPreferences();
 
   // Match only real backend calls: `<origin>/api/...`. A plain `**/api/**`
   // glob also matches Vite dev module URLs like
@@ -619,6 +621,15 @@ export async function installMockApi(page: Page, overrides: MockOverrides = {}) 
     // wizard, which pops whenever onboarding is incomplete. Returning a
     // completed-onboarding pref simulates a returning user: no wizard, and
     // with no workspace the shell lands in the folder-less Chats workspace.
+    if (path === '/agent/model-picker') {
+      if (method === 'PUT') {
+        const { effort, ...patch } = route.request().postDataJSON();
+        modelPickerPreferences = { ...modelPickerPreferences, ...patch,
+          efforts: effort ? { ...modelPickerPreferences.efforts, [modelPickerKey(effort.model)]: effort.level } : modelPickerPreferences.efforts };
+        return json(modelPickerPreferences);
+      }
+      return json({ preferences: modelPickerPreferences, usage: [] });
+    }
     if (method === 'GET' && path === '/prefs') {
       return json({ prefs: { onboardingCompletedAt: 1, ...overrides.prefs } });
     }

@@ -386,7 +386,7 @@ export async function localSearchRows(ownerUserId: string | null | undefined, qu
     return {
       rows: await runSearch({
         kind: 'keyword', query, limit, userId: ownerUserId ?? undefined,
-        options: { excludeTemporaryChats: true, excludeDeletedWorkspaces: true, excludeNavigationDisabled: true, ...(includeScheduledRuns ? { includeScheduledRuns: true } : {}) },
+        options: { excludeTemporaryChats: true, excludeNavigationDisabled: true, ...(includeScheduledRuns ? { includeScheduledRuns: true } : {}) },
       }),
     };
   } catch (error) {

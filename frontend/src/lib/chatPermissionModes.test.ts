@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { approveForMeRuntimeIds, chatPermissionChoiceForRuntime, chatPermissionModeForRuntime, declaredFullAccess, supportsChatYolo } from './chatPermissionModes';
+import { approveForMeRuntimeIds, chatPermissionChoiceForRuntime, declaredFullAccess, supportsChatYolo } from './chatPermissionModes';
 import { chatPermissionChoice, chatPermissionChoiceParts, isChatPermissionSettings } from 'michi-shared';
 
 describe('supportsChatYolo', () => {
@@ -13,10 +13,10 @@ describe('supportsChatYolo', () => {
   });
 
   it('presents legacy YOLO as Trust on Kiro Crew and Antigravity', () => {
-    expect(chatPermissionModeForRuntime('yolo', 'crew')).toBe('trust');
-    expect(chatPermissionModeForRuntime('ask', 'crew')).toBe('ask');
-    expect(chatPermissionModeForRuntime('yolo', 'antigravity')).toBe('trust');
-    expect(chatPermissionModeForRuntime('yolo', 'claude')).toBe('yolo');
+    expect(chatPermissionChoiceForRuntime('yolo', 'crew', false)).toBe('trust');
+    expect(chatPermissionChoiceForRuntime('ask', 'crew', false)).toBe('ask');
+    expect(chatPermissionChoiceForRuntime('yolo', 'antigravity', false)).toBe('trust');
+    expect(chatPermissionChoiceForRuntime('yolo', 'claude', false)).toBe('yolo');
   });
 });
 
@@ -29,7 +29,6 @@ describe('YOLO by what a runtime declares', () => {
   it('reads a runtime installed from the ACP Registry by its fullAccess, not its id', () => {
     expect(declaredFullAccess(status)).toEqual({ 'acp-goose': false });
     expect(supportsChatYolo('acp-goose', declaredFullAccess(status))).toBe(false);
-    expect(chatPermissionModeForRuntime('yolo', 'acp-goose', declaredFullAccess(status))).toBe('trust');
     expect(chatPermissionChoiceForRuntime('yolo', 'acp-goose', false, declaredFullAccess(status))).toBe('trust');
   });
 

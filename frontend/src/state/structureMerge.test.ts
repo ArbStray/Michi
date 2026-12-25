@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { NODE_OUTLINE_COLUMNS } from 'michi-shared';
 import { hydrateBackendWorkspaces } from './chatHydration';
 import type { ChatNodeState, Project } from './chatTypes';
 import { reconcileWorkspaceStructure, type StructureEditGuards, type StructureMergeInput } from './structureMerge';
@@ -66,9 +67,33 @@ function store(...workspaces: ReturnType<typeof raw>[]) {
   return { projects: hydrated.projects, nodes: hydrated.nodes };
 }
 
+/** The same workspace as an outline read answers it: whole rows only for `whole`. */
+function outlined(workspace: ReturnType<typeof raw>, whole: (nodeId: string) => boolean) {
+  return {
+    ...workspace,
+    nodes: workspace.nodes.filter((node) => whole(node.id)),
+    nodeOutlines: workspace.nodes.filter((node) => !whole(node.id)).map((node) => {
+      const row: Record<string, unknown> = node;
+      return Object.fromEntries(NODE_OUTLINE_COLUMNS.filter((column) => row[column] != null).map((column) => [column, row[column]]));
+    }),
+  };
+}
+
+/** Merges a whole read, and checks that an outline read merges to the same. */
 function merge(
   local: { projects: Project[]; nodes: Record<string, ChatNodeState> },
   snapshots: Array<[string, ReturnType<typeof raw> | null]>,
+  extra: Partial<StructureMergeInput> = {},
+) {
+  const whole = reconcile(local, snapshots, extra);
+  const outline = snapshots.map(([id, snapshot]): [string, unknown] => [id, snapshot && outlined(snapshot, (nodeId) => !local.nodes[nodeId])]);
+  expect(reconcile(local, outline, extra)).toEqual(whole);
+  return whole;
+}
+
+function reconcile(
+  local: { projects: Project[]; nodes: Record<string, ChatNodeState> },
+  snapshots: Array<[string, unknown]>,
   extra: Partial<StructureMergeInput> = {},
 ) {
   return reconcileWorkspaceStructure({
@@ -170,6 +195,22 @@ describe('reconcileWorkspaceStructure', () => {
     expect(result.adoptions).toEqual([]);
   });
 
+  it('a lean full read keeps the fields the first screen brought and defers only those of new threads', () => {
+    const first = base();
+    Object.assign(first.nodes[0], { branch_overview: 'What it was about', composer_draft: '{"value":"unsent","mentions":[]}' });
+    const local = store(first);
+    const lean = raw('ws-1', {
+      name: 'One',
+      trees: [{ id: 't1', root: 'n1' }, { id: 't2', root: 'n3' }, { id: 't3', root: 'n4' }],
+      nodes: [{ id: 'n1', tree_id: 't1', title: 'Renamed' }, { id: 'n2', tree_id: 't1', parent_node_id: 'n1' }, { id: 'n3', tree_id: 't2' }, { id: 'n4', tree_id: 't3' }],
+      edges: [['n1', 'n2']],
+    });
+    const { nodes } = merge(local, [['ws-1', { ...lean, leanNodeFields: ['branch_overview', 'follow_ups', 'composer_draft'] } as typeof lean]], { complete: true })!;
+    expect(nodes.n1).toMatchObject({ title: 'Renamed', branchOverview: 'What it was about', composerDraft: { value: 'unsent' } });
+    expect(nodes.n1.deferredNodeFields).toBeUndefined();
+    expect(nodes.n4.deferredNodeFields).toEqual(['branch_overview', 'follow_ups', 'composer_draft']);
+  });
+
   it('keeps what this window changed and has not seen confirmed', () => {
     const local = store(base());
     local.projects[0] = { ...local.projects[0], name: 'Mine' };
@@ -225,6 +266,18 @@ describe('reconcileWorkspaceStructure', () => {
     expect(adoption.chatIds).toEqual(['n4', 'n5']);
     expect(adoption.trees?.map((entry) => [entry.tree.id, entry.isNew])).toEqual([['t3', true]]);
     expect(adoption.edges?.map((edge) => edge.target)).toEqual(['n5']);
+  });
+
+  it('asks for a whole read when a thread that would arrive came as an outline', () => {
+    const local = store(base());
+    const server = base();
+    server.trees.push({ ...server.trees[1], id: 't3', root_node_id: 'n4' });
+    server.nodes.push({ ...server.nodes[0], id: 'n4', tree_id: 't3', created_at: 9 });
+    expect(reconcile(local, [['ws-1', outlined(server, () => false)]])).toMatchObject({ needsWholeRead: true });
+    expect(merge(local, [['ws-1', server]])).toMatchObject({ needsWholeRead: false, nodes: { n4: { nodeId: 'n4' } } });
+    // One this window just removed does not arrive either way.
+    const removed = quiet({ pendingDeletes: () => ({ treeIds: new Set(['t3']), edgeIds: new Set() }) });
+    expect(reconcile(local, [['ws-1', outlined(server, () => false)]], { guards: removed })).toBeNull();
   });
 
   it('does not bring back a tree or edge this window just removed', () => {
@@ -446,4 +499,21 @@ it('adopts and clears pending model selections through node sync while preservin
   const cleared = merge({ projects: result.projects, nodes: result.nodes }, [['ws-1', initial]])!;
   expect(cleared.nodes.n1.nextModelSelection).toMatchObject({ modelId: 'small', reasoning: 'low' });
   expect(cleared.nodes.n1.activeTurnId).toBe('in-flight');
+});
+
+it('keeps every node a re-read brings back as it was, one with a runtime binding included', () => {
+  const bound = () => {
+    const read = base();
+    // What a chat's next turn runs on is an object each read builds anew.
+    for (const node of read.nodes) Object.assign(node, { runtime_id: 'codex', model_id: 'small', reasoning: 'low' });
+    return read;
+  };
+  const local = store(bound());
+  expect(merge(local, [['ws-1', bound()]])).toBeNull();
+  const renamed = bound();
+  renamed.nodes[2].title = 'Renamed';
+  const result = merge(local, [['ws-1', renamed]])!;
+  expect(result.nodes.n3.title).toBe('Renamed');
+  expect(result.nodes.n1).toBe(local.nodes.n1);
+  expect(result.nodes.n2).toBe(local.nodes.n2);
 });

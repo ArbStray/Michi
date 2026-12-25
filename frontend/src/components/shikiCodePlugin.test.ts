@@ -1,5 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createHighlighterCore, type HighlighterCore } from 'shiki/core';
 import { cachedHighlight, createCodePlugin, highlightInSlices, type CodeHighlighterPlugin } from './shikiCodePlugin';
+
+vi.mock('shiki/core', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('shiki/core')>();
+  return { ...actual, createHighlighterCore: vi.fn(actual.createHighlighterCore) };
+});
 
 type Result = NonNullable<ReturnType<CodeHighlighterPlugin['highlight']>>;
 
@@ -9,6 +15,7 @@ function highlighted(plugin: CodeHighlighterPlugin, code: string, language = 'te
     if (cached) resolve(cached);
   });
 }
+const stylesOf = (tokens: Result['tokens']) => tokens.map((line) => line.map((token) => [token.content, token.htmlStyle]));
 const textOf = (result: Result) => result.tokens.map((line) => line.map((token) => token.content).join('')).join('\n');
 
 describe('createCodePlugin', () => {
@@ -34,9 +41,50 @@ describe('highlightInSlices', () => {
         if (all.length === lines.length) resolve(all);
       });
     });
-    const styles = (tokens: Result['tokens']) => tokens.map(line => line.map(token => [token.content, token.htmlStyle]));
     const whole = await highlighted(createCodePlugin(), code, 'ts');
-    expect(styles(sliced)).toEqual(styles(whole.tokens));
+    expect(stylesOf(sliced)).toEqual(stylesOf(whole.tokens));
     expect(cachedHighlight(code, 'ts', ['github-light', 'github-dark'])?.tokens).toEqual(sliced);
+  });
+});
+
+describe('the highlighter with nothing to colour', () => {
+  const created = vi.mocked(createHighlighterCore);
+  const lastHighlighter = () => created.mock.results.at(-1)!.value as Promise<HighlighterCore>;
+
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('is released after a while, and the next block gets the same colours from a new one', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const plugin = createCodePlugin();
+    const colours = async (code: string) => {
+      const result = highlighted(plugin, code, 'ts');
+      await vi.waitFor(() => expect(cachedHighlight(code, 'ts', ['github-light', 'github-dark'])).toBeDefined());
+      return stylesOf((await result).tokens);
+    };
+    const before = await colours('const first = 1;');
+    const held = await lastHighlighter();
+    const dispose = vi.spyOn(held, 'dispose');
+    const builds = created.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(dispose).toHaveBeenCalledOnce();
+
+    const after = await colours('const other = 1;');
+    expect(created).toHaveBeenCalledTimes(builds + 1);
+    expect(after.flat().map(([, style]) => style)).toEqual(before.flat().map(([, style]) => style));
+    expect(new Set(after.flat().map(([, style]) => JSON.stringify(style))).size).toBeGreaterThan(1);
+  });
+
+  it('stays while a file is still being coloured', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    void highlighted(createCodePlugin(), 'plain text');
+    await vi.waitFor(() => expect(cachedHighlight('plain text', 'text', ['github-light', 'github-dark'])).toBeDefined());
+    const dispose = vi.spyOn(await lastHighlighter(), 'dispose');
+    await vi.advanceTimersByTimeAsync(599_000);
+    const onLines = vi.fn();
+    highlightInSlices('value = 1', 'python', ['github-light', 'github-dark'], onLines);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(onLines).not.toHaveBeenCalled(); // its grammar is still loading
+    expect(dispose).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(onLines).toHaveBeenCalledOnce());
   });
 });

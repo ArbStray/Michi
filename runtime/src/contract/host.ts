@@ -488,15 +488,16 @@ export interface SessionRegistryPort {
    * Already-known sessions are kept; safe to call repeatedly. Adapters call
    * it right before getAncestors.
    */
-  ensureAncestorChainLoaded(chatId: string): void;
+  ensureAncestorChainLoaded(chatId: string, ownerUserId?: string | null): void;
   /** Trusted lookup by session id, without an ownership check. */
   getSession(chatId: string): AgentSession | undefined;
   /**
    * The parentChatId chain above `chatId`, oldest first, ending with its
    * immediate parent. Stops at the first ancestor the directory does not
-   * hold and at a cycle.
+   * hold and at a cycle. includeSelf starts with chatId itself (for a new child).
+   * Hosts with durable history return read-only transcript views, including for live sessions.
    */
-  getAncestors(chatId: string): AgentSession[];
+  getAncestors(chatId: string, includeSelf?: boolean, ownerUserId?: string | null): AgentSession[];
   /**
    * Registers a live session, replacing any entry with its id. Without an
    * owner the directory uses the session's own, else the interactive owner of its id.

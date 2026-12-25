@@ -25,7 +25,6 @@ export const SERVER_PREF_KEYS = [
   'defaultPaneWidth',
   'paneWidthMode',
   'singlePaneContentWidth',
-  'paneRules',
   'notifications',
   'notificationSounds',
   'trashTTLDays',
@@ -42,6 +41,7 @@ export const SERVER_PREF_KEYS = [
   // Settings › Experimental: script workflows (shared/src/workflowScript.ts); on only while enableAgentRuns is.
   // Only the UI changes it (backend/src/routes/middleware/uiToken.ts).
   'enableScriptWorkflows',
+  'workflowsNeedApproval',
   // Whether Michi reads a new revision of a CR waiting on the user's review by itself, only what changed
   // since its last read (backend/src/services/review/read/autoRead.ts). Off turns running reads off too.
   'reviewAutoRead',
@@ -90,7 +90,6 @@ export const SERVER_PREF_SYNC = {
   defaultPaneWidth: 'local',
   paneWidthMode: 'local',
   singlePaneContentWidth: 'local',
-  paneRules: 'shared',
   notifications: 'shared',
   notificationSounds: 'local',
   trashTTLDays: 'local',
@@ -101,6 +100,7 @@ export const SERVER_PREF_SYNC = {
   expandFollowUpsOnPhone: 'shared',
   enableAgentRuns: 'local',
   enableScriptWorkflows: 'local',
+  workflowsNeedApproval: 'local',
   reviewAutoRead: 'local',
   userInstructions: 'shared',
   claudePromptCacheTtl: 'local',
@@ -131,7 +131,6 @@ export const SERVER_PREF_AGENT = {
   defaultPaneWidth: 'free',
   paneWidthMode: 'free',
   singlePaneContentWidth: 'free',
-  paneRules: 'free',
   notifications: 'free',
   notificationSounds: 'free',
   trashTTLDays: 'card',
@@ -142,6 +141,7 @@ export const SERVER_PREF_AGENT = {
   expandFollowUpsOnPhone: 'free',
   enableAgentRuns: 'card',
   enableScriptWorkflows: 'ui',
+  workflowsNeedApproval: 'ui',
   reviewAutoRead: 'card',
   userInstructions: 'tool',
   claudePromptCacheTtl: 'card',
@@ -284,7 +284,6 @@ export const SERVER_PREF_DEFAULTS = {
   messageFontSize: 16,
   composerFontSize: 14.5,
   phoneTextSize: 's',
-  paneRules: true,
   sidebarDensity: 'comfortable',
   showSidebarTimestamps: false,
   trashTTLDays: 30,
@@ -301,6 +300,7 @@ export const SERVER_PREF_DEFAULTS = {
   expandFollowUpsOnPhone: false,
   enableAgentRuns: false,
   enableScriptWorkflows: false,
+  workflowsNeedApproval: false,
   reviewAutoRead: false,
   userInstructions: '',
   claudePromptCacheTtl: '1h',
@@ -331,6 +331,13 @@ export interface PendingChatModelChange {
   modelId: string | null;
   reasoning: import('./reasoning').RuntimeReasoning | null;
   source: 'agent' | 'user';
+}
+
+/** The running binding and the deferred picker choice are deliberately separate. */
+export interface ChatModelSelectionResponse {
+  currentModelId: string | null;
+  reasoning: import('./reasoning').RuntimeReasoning | null;
+  pendingModelChange: PendingChatModelChange | null;
 }
 
 export function parsePendingChatModelChange(raw: unknown): PendingChatModelChange | null {

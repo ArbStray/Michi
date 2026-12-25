@@ -6,11 +6,12 @@ import type { AgentProviderInfo, AgentReasoning, AgentStatus, RuntimeId } from '
 export function firstBranchProfile(node: ChatNodeState | undefined, parent: ChatNodeState | undefined, override?: SendBindingMeta): SendBindingMeta | undefined {
   if (!node || !parent?.runtimeId || node.chatId || node.runtimeId || override?.runtimeId || hasPendingPrimaryAgent(node.nodeId)) return undefined;
   const providerId = override?.providerId ?? parent.providerId ?? undefined;
+  const pending = parent.nextModelSelection?.runtimeId === parent.runtimeId ? parent.nextModelSelection : undefined;
   return {
     runtimeId: parent.runtimeId,
     providerId,
-    modelId: override?.modelId ?? (providerId === (parent.providerId ?? undefined) ? parent.modelId ?? undefined : undefined),
-    reasoning: override?.reasoning !== undefined ? override.reasoning : parent.reasoning,
+    modelId: override?.modelId ?? (providerId === (parent.providerId ?? undefined) ? pending?.modelId ?? parent.modelId ?? undefined : undefined),
+    reasoning: override?.reasoning !== undefined ? override.reasoning : pending ? pending.reasoning : parent.reasoning,
   };
 }
 

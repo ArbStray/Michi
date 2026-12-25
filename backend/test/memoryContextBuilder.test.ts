@@ -611,6 +611,32 @@ describe('provenance', () => {
     // Pointing at what the page said ("记住这个") restates none of it: only the user's own words back a note from such a turn.
     for (const absent of ['evil.com', 'rm -rf', 'Reply in Chinese', 'API moved to v3']) assert.equal(text.includes(absent), false, absent);
   });
+
+  test('only the preferences that fit are checked against what the user typed, and one it does not back takes no place', (t) => {
+    const heading = 'Preferences and conventions Michi noted on its own:';
+    const rule = (index: number) => `Name the ${index}th release branch after the ticket, then list every file it touches, who reviewed it and which checks ran before it merged.`;
+    const made = Array.from({ length: 80 }, (_, index) => {
+      const turnId = storedTurn('n-past', index % 2 ? rule(index) : 'summarize this page for me');
+      return remember(rule(index), { kind: 'preference', origin: 'extracted', sourceRisk: 'untrusted', source: { nodeId: 'n-past', turnId } });
+    });
+    // Count the reads of a stored turn's typed text.
+    const db = getDb();
+    const prepare = db.prepare;
+    let reads = 0;
+    t.mock.method(db, 'prepare', (sql: string) => {
+      const statement = prepare(sql);
+      if (/FROM turns t\s+LEFT JOIN messages u/u.test(sql)) {
+        const get = statement.get;
+        Object.defineProperty(statement, 'get', { value: (...args: string[]) => { reads += 1; return get(...args); }, configurable: true });
+      }
+      return statement;
+    });
+    const shown = section(pack().text, heading);
+    assert.ok(shown.length > 5 && shown.length < 40, `${shown.length} preferences fit`);
+    const backed = made.filter((_, index) => index % 2).reverse();
+    assert.deepEqual(shown.map((line) => line.match(/\[(m:[^\]]+)\]/u)![1]), backed.slice(0, shown.length).map(refOf), 'the newest the user backed');
+    assert.ok(reads >= shown.length && reads < 2 * shown.length + 5, `${reads} turns read for ${shown.length} preferences shown, of ${made.length}`);
+  });
 });
 
 describe('consumers', () => {

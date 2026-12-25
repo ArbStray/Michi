@@ -21,7 +21,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { COMPANION_INTENT_RESULT_LINE, DEFAULT_COMPANION_SETTINGS, companionIntentOf, withIntentResultLine, type StartedFromSource } from 'michi-shared';
+import { COMPANION_INTENT_RESULT_LINE, DEFAULT_COMPANION_SETTINGS, companionIntentOf, withIntentResultLine, type StartedFromSource, type DelegationPolicyBodyV1 } from 'michi-shared';
 import { closeDb, getDb, initDb } from '../src/services/db';
 import { CompanionEventBus } from '../src/services/companion/delivery';
 import { CompanionError } from '../src/services/companion/errors';
@@ -36,6 +36,17 @@ import { patchCompanionSettings } from '../src/services/companion/settings';
 import { pauseMichi } from '../src/services/michiPause';
 import { turnCompanionOn } from './helpers/backgroundWork';
 import { seedConversation } from './helpers/homeConversations';
+import { UNKNOWN_RUNTIME_DESCRIPTOR } from 'michi-runtime';
+import type { AgentRuntime, AgentRuntimeWithProviders, AgentSession } from '../src/agents/types';
+import { registerRuntime, unregisterRuntime } from '../src/agents/registry';
+import { configureThreadMessaging } from '../src/agents/threadMessageTool';
+import { updateAgentConfig } from '../src/services/agentConfig';
+import { getNode } from '../src/services/dbRepository';
+import { writeDelegationPolicy } from '../src/services/delegationPolicies';
+import { customAgentsFeature } from '../src/services/customAgentsFeatureGate';
+import { ensureAssistant } from '../src/assistant/store';
+import { startCompanionItemConversation } from '../src/services/companion/service';
+import { log } from '../src/services/logger';
 
 const NOW = new Date(2026, 10, 23, 12, 0, 0, 0).getTime();
 const MINUTE = 60_000;
@@ -141,7 +152,7 @@ describe('Handing a Today item to Michi', () => {
     const work = await startItemWork({ itemId: item.id, intent: 'review', text: '  Review it, and mind the parser.  ', workspaceId: 'ws', origin: 'user', now: NOW });
 
     assert.deepEqual(starts, [{
-      workspaceId: 'ws', title: 'Review · CR-123', text: `Review it, and mind the parser.\n\n${COMPANION_INTENT_RESULT_LINE}`,
+      workspaceId: 'ws', title: 'Review · CR-123', taskClass: 'review', text: `Review it, and mind the parser.\n\n${COMPANION_INTENT_RESULT_LINE}`,
       startedFrom: { kind: 'today', itemId: item.id, auto: false },
     }]);
     assert.deepEqual([work.state, work.label, work.origin, work.workspaceId, work.nodeId], ['running', 'Review', 'user', 'ws', 'n-work-1']);
@@ -158,14 +169,16 @@ describe('Handing a Today item to Michi', () => {
     const drafts = source.draft({ observations: result.observations, previous: getSnapshots('michi'), settings: structuredClone(DEFAULT_COMPANION_SETTINGS), now: NOW + 6 * MINUTE });
     assert.equal(drafts.some((draft) => draft.itemKey === 'michi:node:n-work-1'), false);
 
-    // What it said before its tools is not its result: the text after the last tool call is.
-    getDb().prepare("UPDATE messages SET content = ?, blocks = ? WHERE node_id = 'n-work-1' AND role = 'assistant'").run(
+    // What it said before its tools is not its result: the text after the last call that did work is.
+    getDb().prepare("UPDATE messages SET content = ?, blocks = ?, tool_calls = ? WHERE node_id = 'n-work-1' AND role = 'assistant'").run(
       'I’ll look for the checklist first.\n\n[TITLE: Parser review]\nRequest changes: the save can race a newer one.\n\nDetails…',
       JSON.stringify([
         { id: 'b-0', kind: 'answer', rawText: 'I’ll look for the checklist first.' },
         { id: 'b-1', kind: 'tool', toolCallId: 'c1', rawOffset: 34 },
         { id: 'b-2', kind: 'answer', rawText: '\n\n[TITLE: Parser review]\nRequest changes: the save can race a newer one.\n\nDetails…' },
+        { id: 'b-3', kind: 'tool', toolCallId: 'c2', rawOffset: 120 },
       ]),
+      JSON.stringify([{ id: 'c1', title: 'Read', status: 'completed' }, { id: 'c2', title: 'mcp____michi_internal____memory_save', status: 'completed' }]),
     );
     assert.equal(workOf(item.id)?.summary, 'Request changes: the save can race a newer one.');
 
@@ -420,4 +433,128 @@ describe('Handing a Today item to Michi', () => {
     assert.equal(await runCompanionPrework(NOW + 2 * MINUTE), 1);
     assert.deepEqual(starts.map((start) => start.title), ['Find the cause · MyService', 'Review · CR-123'], 'the new failure waits for its switch');
   });
+});
+
+
+describe('Today review conversation profiles', () => {
+  const policy = (modelId = 'review-model', taskClass = 'review'): DelegationPolicyBodyV1 => ({
+    nativeSubagents: 'prompt',
+    profiles: { reviewer: { runtimeId: 'codex', modelId, providerId: 'review-provider', reasoning: 'high', serviceTier: 'ultrafast' } },
+    rules: [{ taskClass, profile: 'reviewer', access: 'read' }],
+  });
+  const savePolicy = (body = policy(), workspaceId?: string) => {
+    assert.equal(writeDelegationPolicy(LOCAL_AGENT_OWNER_ID, workspaceId ? { scope: 'workspace', workspaceId } : { scope: 'user' }, body, null).ok, true);
+  };
+  const runtime = (id: string): AgentRuntime => ({
+    id, label: id, descriptor: UNKNOWN_RUNTIME_DESCRIPTOR,
+    capabilities: { modes: false, permissions: false, models: true, providerModels: id === 'codex',
+      reasoning: id === 'codex', supportedReasoningLevels: ['low', 'high'], apiKeys: false, warmSessions: false,
+      saveContext: false, spawnBranches: false, nativeResume: false },
+    async listModels() { return [{ id: 'review-model', label: 'Review' }, { id: 'workspace-model', label: 'Workspace' }]; },
+    async warm() {}, async shutdown() {}, async releaseSession() {}, async newSession() { throw new Error('unexpected'); },
+  });
+  const nodeProfile = (nodeId: string) => {
+    const node = getNode(nodeId)!;
+    return [node.runtime_id, node.model_id, node.provider_id, node.reasoning, node.service_tier];
+  };
+  const GLOBAL = ['claude', 'global-model', null, null, null];
+  const REVIEW = ['codex', 'review-model', 'review-provider', 'high', 'ultrafast'];
+  const start = async (intent = 'review', draft = review()) => {
+    const { item } = upsertItem(draft, NOW);
+    return startItemWork({ itemId: item.id, intent, text: 'Read the CR', workspaceId: 'ws', origin: 'user', now: NOW });
+  };
+
+  beforeEach(() => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'michi-review-profile-'));
+    process.env.MICHI_DATA_DIR = tmpDir;
+    delete process.env.MICHI_CLOUD;
+    closeDb(); initDb();
+    getDb().prepare("INSERT INTO workspaces(id,name,created_at,updated_at) VALUES ('ws','Project',1,1)").run();
+    updateAgentConfig({ runtime: 'claude', modelByRuntime: { claude: 'global-model' } });
+    registerRuntime(runtime('claude'));
+    registerRuntime(runtime('codex'));
+    customAgentsFeature.apply({ enableAgentRuns: true });
+    configureThreadMessaging({
+      async ensureSession({ nodeId }) { return { id: nodeId, runtimeId: getNode(nodeId)!.runtime_id } as unknown as AgentSession; },
+      async startTurn(args) { return { turnId: args.turnId, assistantId: `self-${args.nodeId}`, done: Promise.resolve(), existing: false }; },
+      async acquireRestoreLock() { return () => {}; }, newTurnId: () => 'review-turn', startWaitMs: 50,
+    });
+    setCompanionItemWorkDeps({ startConversation: startCompanionItemConversation, events: new CompanionEventBus({ current: () => 0, bump: () => 1 }) });
+  });
+  afterEach(async () => {
+    await settled();
+    setCompanionItemWorkDeps({}); configureThreadMessaging(null);
+    customAgentsFeature.apply(null);
+    unregisterRuntime('claude'); unregisterRuntime('codex');
+    closeDb(); fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  test('a review uses the local user rule on its new node, including provider, reasoning and tier', async () => {
+    savePolicy();
+    assert.deepEqual(nodeProfile((await start()).nodeId), REVIEW);
+  });
+  test('a runtime model alias resolves before the new node is written', async () => {
+    registerRuntime({ ...runtime('codex'), canonicalModelId: (id) => id === 'review-alias' ? 'review-model' : id });
+    savePolicy(policy('review-alias'));
+    assert.deepEqual(nodeProfile((await start()).nodeId), REVIEW);
+  });
+  test('a provider default is resolvable when its live model catalog omits it', async () => {
+    const providerRuntime: AgentRuntimeWithProviders = {
+      ...runtime('codex'), capabilities: { ...runtime('codex').capabilities, apiKeys: true },
+      async listProviders() { return [{ id: 'review-provider', label: 'Reviewer', keyLabel: 'Key', envVars: [], defaultModel: 'provider-default', supportsReasoning: true }]; },
+      async verifyProviderKey() { return { ok: true, provider: 'review-provider', model: 'provider-default', latencyMs: 0 }; },
+    };
+    registerRuntime(providerRuntime);
+    savePolicy(policy('provider-default'));
+    assert.deepEqual(nodeProfile((await start()).nodeId), ['codex', 'provider-default', 'review-provider', 'high', 'ultrafast']);
+  });
+  test('the target workspace policy wins over the user and assistant chat policies', async () => {
+    savePolicy(); savePolicy(policy('workspace-model'), 'ws');
+    assert.equal(writeDelegationPolicy(LOCAL_AGENT_OWNER_ID, { scope: 'chat', nodeId: ensureAssistant().nodeId }, policy('assistant-model'), null).ok, true);
+    assert.deepEqual(nodeProfile((await start()).nodeId), ['codex', 'workspace-model', 'review-provider', 'high', 'ultrafast']);
+  });
+  test('self_review uses the same review rule', async () => {
+    savePolicy();
+    assert.deepEqual(nodeProfile((await start('self_review', { ...review(), subtype: 'cr_unpublished' })).nodeId), REVIEW);
+  });
+  test('summarize_cr keeps the global profile despite the review rule', async (t) => {
+    savePolicy();
+    const warn = t.mock.method(log, 'warn', () => {});
+    assert.deepEqual(nodeProfile((await start('summarize_cr')).nodeId), GLOBAL);
+    assert.equal(warn.mock.callCount(), 0);
+  });
+  test('cr_watched prework uses the review rule through the same conversation start', async () => {
+    savePolicy(); turnCompanionOn();
+    patchCompanionSettings({ sources: { cr: { enabled: true, prework: true } } }, NOW);
+    const { item } = upsertItem(watched(1), NOW);
+    assert.equal(await runCompanionPrework(NOW), 1);
+    const work = itemWorkFor([item]).get(item.id)!;
+    assert.equal(work.origin, 'prework');
+    assert.deepEqual(nodeProfile(work.nodeId), REVIEW);
+  });
+  test('stale review requests also use the review rule', async () => {
+    savePolicy();
+    assert.deepEqual(nodeProfile((await start('review', { ...review(), subtype: 'cr_review_stale' })).nodeId), REVIEW);
+  });
+  for (const [name, arrange, reason] of [
+    ['no policy', () => {}, 'no effective delegation policy'],
+    ['no review rule', () => savePolicy(policy('review-model', 'research')), 'no rule for taskClass "review"'],
+    ['workspace policy without review shadows the user', () => { savePolicy(); savePolicy(policy('workspace-model', 'research'), 'ws'); }, 'no rule for taskClass "review"'],
+    ['disabled user policy', () => savePolicy({ ...policy(), enabled: false }), 'no effective delegation policy'],
+    ['disabled workspace policy shadows the user', () => { savePolicy(); savePolicy({ ...policy(), enabled: false }, 'ws'); }, 'no effective delegation policy'],
+    ['Agent Runs off', () => { savePolicy(); customAgentsFeature.apply(null); }, 'Agent Runs are off'],
+    ['runtime unavailable', () => { savePolicy(); unregisterRuntime('codex'); }, 'runtime codex is not available'],
+    ['runtime installed but unavailable', () => { savePolicy(); registerRuntime({ ...runtime('codex'), checkAvailability: () => ({ available: false, detail: 'not installed' }) }); }, 'runtime codex is not available'],
+    ['model unresolvable', () => savePolicy(policy('removed-model')), 'model removed-model is not available'],
+    ['model catalog unavailable', () => { savePolicy(); registerRuntime({ ...runtime('codex'), async listModels() { throw new Error('catalog offline'); } }); }, 'catalog offline'],
+  ] as const) {
+    test(`${name}: uses the global profile and logs one reason`, async (t) => {
+      arrange();
+      const warn = t.mock.method(log, 'warn', () => {});
+      assert.deepEqual(nodeProfile((await start()).nodeId), GLOBAL);
+      assert.equal(warn.mock.callCount(), 1);
+      assert.equal(warn.mock.calls[0].arguments[1], 'Conversation uses global profile');
+      assert.ok(String((warn.mock.calls[0].arguments[2] as { reason?: unknown }).reason).includes(reason));
+    });
+  }
 });

@@ -2639,11 +2639,8 @@ export class AcpAgentRuntime implements AgentRuntime {
             // return — so we explicitly resolve from opts.parentChatId.
             const ancestorChain: AgentSession[] = [];
             if (!opts.branchContext && opts.parentChatId) {
-                this.host.sessions.ensureAncestorChainLoaded(opts.parentChatId);
-                const parent = this.host.sessions.getSession(opts.parentChatId);
-                if (parent) {
-                    ancestorChain.push(...this.host.sessions.getAncestors(opts.parentChatId), parent);
-                }
+                this.host.sessions.ensureAncestorChainLoaded(opts.parentChatId, opts.ownerUserId);
+                ancestorChain.push(...this.host.sessions.getAncestors(opts.parentChatId, true, opts.ownerUserId));
             }
 
             const workspaceInstructions = opts.workspaceId

@@ -4,8 +4,9 @@
 
 /* ── State glyph: the running arc turns (static under reduced motion) ── */
 .michi-state-dot__spin {
-  transform-box: view-box;
-  transform-origin: 50% 50%;
+  display: inline-block;
+  flex-shrink: 0;
+  vertical-align: middle;
   animation: tspin var(--t-loop-fast) linear infinite;
 }
 
@@ -20,7 +21,8 @@
   color: var(--term-muted);
   font-family: var(--font-mono);
   font-size: var(--fs-md);
-  line-height: 14px;
+  /* Room for the desktop's 13px name; a phone keeps 14px (mobile.css). */
+  line-height: 15px;
   letter-spacing: 0;
   white-space: nowrap;
 }
@@ -53,8 +55,6 @@
   color: var(--term-muted);
   font-size: var(--fs-xs);
   font-weight: 500;
-  letter-spacing: var(--ls-caps-wide);
-  text-transform: uppercase;
   white-space: nowrap;
 }
 .michi-section-label__count {

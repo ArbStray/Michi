@@ -126,3 +126,20 @@ it('says why Bots could not be saved, under its own row, and saves again on Retr
   await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
   expect(state.saveUiOnlyServerPref.mock.calls).toEqual([['enableBotMode', false], ['enableBotMode', false], ['enableBotMode', false]]);
 });
+
+
+it('keeps workflow approval off by default and disabled until Workflows is on, saving with the UI token', async () => {
+  state.saveUiOnlyServerPref.mockResolvedValue('saved');
+  const { rerender } = render(<ExperimentalPane />);
+  const approval = screen.getByRole('switch', { name: 'Workflows need approval' });
+  expect(approval.getAttribute('aria-checked')).toBe('false');
+  expect(approval).toHaveProperty('disabled', true);
+  state.prefs = { ...DEFAULT_PREFS, enableAgentRuns: true, enableScriptWorkflows: true };
+  rerender(<ExperimentalPane />);
+  expect(approval).toHaveProperty('disabled', false);
+  expect(screen.getByText('Each workflow waits for Start, except trusted recipes')).toBeTruthy();
+  fireEvent.click(approval);
+  expect(state.saveUiOnlyServerPref).toHaveBeenCalledWith('workflowsNeedApproval', true);
+  expect(state.saveServerPref).not.toHaveBeenCalled();
+  await waitFor(() => expect(state.refreshAgentStatus).toHaveBeenCalledTimes(1));
+});

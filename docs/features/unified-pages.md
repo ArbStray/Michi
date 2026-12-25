@@ -54,6 +54,8 @@
 - **HTML**：原型在沙箱里跑，Michi 进不去，所以查看器给整屏的 iframe 注入一段桥接脚本（`pageview/noteBridge.ts`），通过 postMessage 报告点中的元素（selector、标签、文字、元素内的位置），并在滚动、缩放、DOM 变化时报告钉子位置。缩略图和结果卡不带桥接。
 - **文件改了以后**：Markdown 按渲染后的文字找回原文：原位置 → 精确查找（前后文和原位置区分重复）→ 模糊查找（`frontend/src/lib/approxStringMatch.ts`，取自 Hypothesis 用的 approx-string-match，误差 ≤25%，少于 12 个字只做精确查找）；HTML 先按 selector 找、核对文字，再按文字找唯一的同类元素；都找不到就收进列表的 Spot not found，原位置划线显示，不会钉错地方；那里的 Pin again 进入 Pin，下一次点选或选中的文字成为这些笔记的新位置。模糊找到的钉子是虚线，讨论串里写明文件改过。精确找到、但前后文或位置变了的（HTML 元素按文字在别处找到的也算），查看器把新位置悄悄写回笔记（不进撤销记录），下次从那里找。
 - **agent**：read_page 读 Artifact 的页面时会说明 `anchor` 和 `resolved: true`；agent 可以用 edit_page 把笔记钉在一段文字（`{kind:'text', exact}`）或一个 HTML 元素上，或打 ✓。agent 改钉住的笔记却没带 `anchor` 时，后端保留原来的钉子（`shared/src/pages/pageEdit.ts`）。
+- **发给对话**：列表头的 Add N to chat（`pageview/notesToChat.ts`，owner 2026-12-22）把你写的、没打 ✓ 的笔记放进对话输入框，用的是文件评论那套卡片，每条带着它钉住的原文（HTML 元素带 selector，图片带位置），发送前可以改、可以删，下一条消息一起发出。那个对话里已经有的（在输入框、在排队、已发出）不再列入，改过文字的算新的。目标对话依次是：打开这张页面的对话（还在屏幕上时）、旁边开着的对话、打开它的对话、这个 thread 的第一个对话；页面属于别的 workspace 或不在 thread 里时没有这个按钮。
+- **@ 页面**：消息里 @ 一张页面时带上的笔记也写明钉在哪句原文上，打了 ✓ 的不带（`frontend/src/state/pageMentionContext.ts`）。
 - **手机**：列表、讨论串和新钉子的输入框都在底部抽屉（BottomSheet）里。
 - **撤销**：笔记的增删改走页面编辑的撤销记录，删除会弹出带 Undo 的提示，文案写 note。
 - **备份**：钉子和 ✓ 不放在笔记块里，而是放在旁边的 `savedPageNoteMarks`（`backend/src/routes/backup.ts`）；不认识这两个字段的后端照样导入笔记本身，只是变成整页笔记。

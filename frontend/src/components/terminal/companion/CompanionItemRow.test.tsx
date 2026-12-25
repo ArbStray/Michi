@@ -149,7 +149,7 @@ describe('one row of Waiting on you', () => {
   it('offers the one step the kind of row allows: a reminder is finished here, not opened', async () => {
     row(waitingEntry([companionItem('rem', { source: 'system', subtype: 'reminder_due', title: 'Ask Casey about the launch', changedAt: NOW })]));
     fireEvent.click(screen.getByRole('button', { name: 'Done: Ask Casey about the launch, urgent' }));
-    expect(mocks.act).toHaveBeenCalledWith('rem', { action: 'dismiss' });
+    expect(mocks.act).toHaveBeenCalledWith('rem', { version: 'v1', action: 'dismiss' });
     await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith('Done', expect.objectContaining({ description: 'Ask Casey about the launch' })));
   });
 
@@ -203,7 +203,7 @@ describe('one row of Waiting on you', () => {
     expect(text).toBe('For an hour');
     expect(options.description).toBe(CR_ROW);
     options.action.onClick();
-    expect(mocks.act).toHaveBeenLastCalledWith('cmi-1', { action: 'restore' });
+    expect(mocks.act).toHaveBeenLastCalledWith('cmi-1', { version: 'v1', action: 'restore' });
   });
 
   it('marks it done, and says why when the backend refuses', async () => {
@@ -211,7 +211,7 @@ describe('one row of Waiting on you', () => {
     row(waitingEntry());
     fireEvent.click(screen.getByRole('button', { name: `More actions for ${CR_ROW}, urgent` }));
     fireEvent.click(screen.getByRole('menuitem', { name: /^Done/ }));
-    await waitFor(() => expect(mocks.act).toHaveBeenCalledWith('cmi-1', { action: 'dismiss' }));
+    await waitFor(() => expect(mocks.act).toHaveBeenCalledWith('cmi-1', { version: 'v1', action: 'dismiss' }));
     await waitFor(() => expect(mocks.toast.error).toHaveBeenCalledWith(`Couldn’t update “${CR_ROW}”: Item not found`));
     expect(mocks.toast).not.toHaveBeenCalled();
   });
@@ -227,14 +227,14 @@ describe('one row of Waiting on you', () => {
         fireEvent.touchEnd(target, { touches: [] });
       };
       swipe([100, 120, 250]);
-      await waitFor(() => expect(mocks.act).toHaveBeenCalledWith('cmi-1', { action: 'dismiss' }));
+      await waitFor(() => expect(mocks.act).toHaveBeenCalledWith('cmi-1', { version: 'v1', action: 'dismiss' }));
       // Still listed here, so it slides back in before the next swipe.
       await waitFor(() => expect(target.closest<HTMLElement>('.companion-row__host')!.dataset.swipe).toBeUndefined());
 
       // A long swipe left (past the tray) snoozes.
       swipe([290, 270, 60]);
       await waitFor(() => expect(mocks.act).toHaveBeenCalledTimes(2));
-      expect(mocks.act).toHaveBeenLastCalledWith('cmi-1', { action: 'snooze', until: companionSnoozeTimes(Date.now()).tomorrow });
+      expect(mocks.act).toHaveBeenLastCalledWith('cmi-1', { version: 'v1', action: 'snooze', until: companionSnoozeTimes(Date.now()).tomorrow });
       await waitFor(() => expect(mocks.toast).toHaveBeenLastCalledWith('Until tomorrow', expect.anything()));
     } finally {
       vi.restoreAllMocks();
@@ -257,7 +257,7 @@ describe('one row of Waiting on you', () => {
       fireEvent.click(tray.querySelector<HTMLElement>('.companion-row__tray-ask')!);
       expect(props.onAsk).toHaveBeenCalledWith(cr);
       fireEvent.click(tray.querySelector<HTMLElement>('.companion-row__tray-later')!);
-      await waitFor(() => expect(mocks.act).toHaveBeenCalledWith('cmi-1', { action: 'snooze', until: companionSnoozeTimes(Date.now()).tomorrow }));
+      await waitFor(() => expect(mocks.act).toHaveBeenCalledWith('cmi-1', { version: 'v1', action: 'snooze', until: companionSnoozeTimes(Date.now()).tomorrow }));
     } finally {
       vi.restoreAllMocks();
     }
@@ -273,12 +273,12 @@ describe('one row of Waiting on you', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: 'Not helpful' }));
     expect(await screen.findByRole('menuitem', { name: 'Already handled' })).toBeTruthy();
     fireEvent.click(screen.getByRole('menuitem', { name: 'Too noisy' }));
-    await waitFor(() => expect(mocks.act).toHaveBeenCalledWith('cmi-1', { action: 'feedback', feedback: 'down', reason: 'too_noisy' }));
+    await waitFor(() => expect(mocks.act).toHaveBeenCalledWith('cmi-1', { version: 'v1', action: 'feedback', feedback: 'down', reason: 'too_noisy' }));
     await waitFor(() => expect(screen.getByRole('button', { name: `More actions for ${CR_ROW}, urgent` }).hasAttribute('disabled')).toBe(false));
     fireEvent.click(screen.getByRole('button', { name: `More actions for ${CR_ROW}, urgent` }));
     await openMore();
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Don’t show this again' }));
-    await waitFor(() => expect(mocks.act).toHaveBeenLastCalledWith('cmi-1', { action: 'mute' }));
+    await waitFor(() => expect(mocks.act).toHaveBeenLastCalledWith('cmi-1', { version: 'v1', action: 'mute' }));
   });
 
   it('on a mail, hides mail like it: Michi writes a rule, the toast says how many went, and Undo deletes the rule', async () => {
@@ -292,7 +292,7 @@ describe('one row of Waiting on you', () => {
     await openMore();
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Don’t show emails like this' }));
     await waitFor(() => expect(mocks.draftRule).toHaveBeenCalledWith('mail-1'));
-    expect(mocks.act).toHaveBeenCalledWith('mail-1', { action: 'mute' });
+    expect(mocks.act).toHaveBeenCalledWith('mail-1', { version: 'v1', action: 'mute' });
     expect(mocks.toast.loading).toHaveBeenCalledWith('Writing a rule for emails like this…', expect.anything());
     await waitFor(() => expect(mocks.toast).toHaveBeenLastCalledWith('Hid 3 emails like this', expect.objectContaining({ description: 'Rule: AWS Lambda end-of-support notices' })));
     expect(mocks.toast.dismiss).toHaveBeenCalledWith('writing');
@@ -300,7 +300,7 @@ describe('one row of Waiting on you', () => {
     expect(options.action.label).toBe('Undo');
     options.action.onClick();
     await waitFor(() => expect(mocks.deleteRule).toHaveBeenCalledWith('er-1'));
-    await waitFor(() => expect(mocks.act).toHaveBeenLastCalledWith('mail-1', { action: 'restore' }));
+    await waitFor(() => expect(mocks.act).toHaveBeenLastCalledWith('mail-1', { version: 'v1', action: 'restore' }));
   });
 
   it('on a mail with no kind to name, only that mail goes, as before', async () => {
@@ -334,7 +334,7 @@ describe('one row of Waiting on you', () => {
 describe('several items of one kind in one row', () => {
   const reviews = [
     companionItem('r1', { subtype: 'cr_review_requested', title: 'Review requested: CR-1', changedAt: NOW - 30 * 60_000, facts: { cr: 'CR-1', idleWorkdays: 1 } }),
-    companionItem('r2', { subtype: 'cr_review_stale', title: 'CR-2 has waited', changedAt: NOW - 90 * 60_000, facts: { cr: 'CR-2', idleWorkdays: 4 } }),
+    companionItem('r2', { version: 'v2', subtype: 'cr_review_stale', title: 'CR-2 has waited', changedAt: NOW - 90 * 60_000, facts: { cr: 'CR-2', idleWorkdays: 4 } }),
   ];
   const GROUP = '2 CRs to review';
 
@@ -358,13 +358,13 @@ describe('several items of one kind in one row', () => {
     fireEvent.click(screen.getByRole('button', { name: `More actions for ${GROUP}, urgent` }));
     expect(screen.queryByRole('menuitem', { name: 'Snooze for 1 hour' })).toBeNull();
     fireEvent.click(screen.getByRole('menuitem', { name: 'Mark all done (2)' }));
-    await waitFor(() => expect(mocks.act).toHaveBeenCalledWith('r1', { action: 'dismiss' }));
-    expect(mocks.act).toHaveBeenCalledWith('r2', { action: 'dismiss' });
+    await waitFor(() => expect(mocks.act).toHaveBeenCalledWith('r1', { version: 'v1', action: 'dismiss' }));
+    expect(mocks.act).toHaveBeenCalledWith('r2', { version: 'v2', action: 'dismiss' });
     await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith('2 done', expect.objectContaining({ description: GROUP })));
     const [, options] = mocks.toast.mock.calls[0];
     options.action.onClick();
-    expect(mocks.act).toHaveBeenCalledWith('r1', { action: 'restore' });
-    expect(mocks.act).toHaveBeenCalledWith('r2', { action: 'restore' });
+    expect(mocks.act).toHaveBeenCalledWith('r1', { version: 'v1', action: 'restore' });
+    expect(mocks.act).toHaveBeenCalledWith('r2', { version: 'v2', action: 'restore' });
   });
 
   it('says on the item’s own row that a check-in brought it back, not on the row that counts them', () => {
@@ -425,8 +425,8 @@ describe('a folded line of On your plate or Everything else', () => {
     expect(screen.getByText('Rollback plan')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'More actions for Yuka' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Mark all done (2)' }));
-    await waitFor(() => expect(mocks.act).toHaveBeenCalledWith('m1', { action: 'dismiss' }));
-    expect(mocks.act).toHaveBeenCalledWith('m2', { action: 'dismiss' });
+    await waitFor(() => expect(mocks.act).toHaveBeenCalledWith('m1', { version: 'v1', action: 'dismiss' }));
+    expect(mocks.act).toHaveBeenCalledWith('m2', { version: 'v1', action: 'dismiss' });
   });
 });
 
@@ -521,7 +521,7 @@ describe('handing it to Michi (owner, 2026-11-23)', () => {
     const reminder = companionItem('rem', { source: 'system', subtype: 'reminder_due', title: 'Ask Casey about the launch', changedAt: NOW });
     withWork(workActions(), {}, [reminder]);
     fireEvent.click(within(screen.getByRole('toolbar', { name: 'Actions' })).getByRole('button', { name: 'Done: Ask Casey about the launch' }));
-    expect(mocks.act).toHaveBeenCalledWith('rem', { action: 'dismiss' });
+    expect(mocks.act).toHaveBeenCalledWith('rem', { version: 'v1', action: 'dismiss' });
   });
 
   it('takes its keys on the row: M opens the ✦’s message, D marks it done', async () => {
@@ -535,7 +535,7 @@ describe('handing it to Michi (owner, 2026-11-23)', () => {
     expect(text.closest('.companion-intent-pop')?.hasAttribute('inert')).toBe(true);
     await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Message the assistant' })).toBeNull());
     fireEvent.keyDown(hit, { key: 'd' });
-    await waitFor(() => expect(mocks.act).toHaveBeenCalledWith('rv', { action: 'dismiss' }));
+    await waitFor(() => expect(mocks.act).toHaveBeenCalledWith('rv', { version: 'v1', action: 'dismiss' }));
   });
 
   it('shows what Michi found under its words, and opens that conversation; while it runs there is no ✦', () => {

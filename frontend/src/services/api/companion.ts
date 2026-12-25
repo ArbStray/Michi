@@ -37,6 +37,7 @@ import {
   type CompanionHeartbeatMinutes,
   type CompanionItemAction,
   type CompanionItemDto,
+  type CompanionItemsSeenInput,
   type CompanionItemRaise,
   type CompanionItemSubtype,
   type CompanionItemWorkDto,
@@ -421,6 +422,7 @@ function parseCheckinChange(value: unknown): CompanionCheckinChangeDto | null {
     runId: value.runId,
     targetKind: value.targetKind,
     targetId: value.targetId,
+    ...(isString(value.version) ? { version: value.version } : {}),
     action: value.action as CompanionPostChangeAction,
     reason: nullableString(value.reason),
     title: nullableString(value.title),
@@ -643,8 +645,11 @@ export async function postCompanionItemWork(id: string, input: CompanionItemWork
   return work;
 }
 
-export async function postCompanionItemsSeen(ids: readonly string[]): Promise<void> {
-  await request('/items/seen', { method: 'POST', body: { ids } });
+export async function postCompanionItemsSeen(ids: readonly string[], versions?: CompanionItemsSeenInput['versions']): Promise<CompanionItemDto[] | null> {
+  const body = await request('/items/seen', { method: 'POST', body: { ids, ...(versions ? { versions } : {}) } });
+  if (body === null) return null;
+  if (!isObject(body) || !Array.isArray(body.items)) throw unexpected();
+  return body.items.flatMap((value) => { const item = parseCompanionItem(value); return item ? [item] : []; });
 }
 
 /** POST /companion/presence. Newer backends answer 204; older ones a catch-up this window ignores. */

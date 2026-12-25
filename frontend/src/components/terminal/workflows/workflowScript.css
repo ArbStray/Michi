@@ -152,6 +152,11 @@
 }
 .wf-save-done { color: var(--term-mid); }
 .wf-save-spacer { flex: 1; }
+.wf-save-hides {
+  flex-basis: 100%;
+  color: var(--term-mid);
+  font-size: var(--fs-xs);
+}
 .wf-save-error {
   flex-basis: 100%;
   color: var(--term-danger-text);

@@ -10,6 +10,8 @@ import './BottomSheet.css';
 
 export interface BottomSheetProps {
   open: boolean;
+  /** Keep a composer's focused field and its phone keyboard while choosing settings. */
+  preserveFocus?: boolean;
   onClose: () => void;
   /** Id of the visible heading that names the sheet. */
   labelledBy?: string;
@@ -30,9 +32,9 @@ const SCRIM_OUT: Transition = { duration: DUR.scrimExit, ease: EASE.out };
  * Escape and a tap on the scrim close it; focus returns to the opener at once
  * while the sheet drops away.
  */
-export function BottomSheet({ open, onClose, labelledBy, children, ...rest }: BottomSheetProps) {
+export function BottomSheet({ open, onClose, labelledBy, children, preserveFocus = false, ...rest }: BottomSheetProps) {
   const panelRef = React.useRef<HTMLDivElement>(null);
-  useOverlayFocus({ open, panelRef, initialFocus: 'panel', restore: 'always' });
+  useOverlayFocus({ open, panelRef, initialFocus: 'panel', restore: 'always', preserveFocus });
   const keyboard = useKeyboardFit(open);
   const onCloseRef = React.useRef(onClose);
   onCloseRef.current = onClose;

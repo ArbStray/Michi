@@ -186,6 +186,7 @@ export interface UserSendMeta {
   modelId?: string;
   reasoning?: AgentReasoning | null;
   manualModelSelection?: boolean;
+  branchSelection?: import('michi-shared').BranchModelSelection;
   /**
    * The send isn't the composer's (a prompt the ⌘J assistant was asked to
    * send, a reply to a selection): leave the node's composer draft as it is.
@@ -505,6 +506,13 @@ export interface ChatNodeState {
    * read the node's count through nodeMessageCount().
    */
   messageCount?: number;
+  /**
+   * Set when this window let the node's loaded messages go, back to a
+   * placeholder (conversationRetention.ts): when the last of them was written,
+   * for the lists that show it (0: unknown). Its thread was opened here, so
+   * the sidebar preload leaves it to its next opening. In memory only.
+   */
+  releasedLastMessageAt?: number;
   followUps: string[];
   /** id of the assistant message whose reply produced the current `followUps[]`.
    *  Set by `set-follow-ups` AND `done`. Cleared by `retry-trim` if its target is gone.
@@ -932,6 +940,7 @@ export type ChatAction =
   | { type: 'set-permission-mode'; nodeId: string; mode: import('michi-shared').ChatPermissionMode; approveForMe?: boolean }
   | { type: 'set-ultracode'; nodeId: string; enabled: boolean }
   | { type: 'set-service-tier'; nodeId: string; serviceTier: string | null }
+  | { type: 'model-selection-saved'; nodeId: string; runtimeId: RuntimeId; selection: import('michi-shared').ChatModelSelectionResponse }
   | {
       type: 'bind-chat';
       nodeId: string;
@@ -942,6 +951,7 @@ export type ChatAction =
       providerId?: string | null;
       modelId?: string | null;
       reasoning?: AgentReasoning | null;
+      pendingModelChange?: import('michi-shared').PendingChatModelChange | null;
     }
   | {
       type: 'user-send';
@@ -1041,6 +1051,8 @@ export type ChatAction =
       /** Latest turn rows read with the bodies (see applyTreeMessages). */
       turns?: unknown[];
     }
+  /** Loaded messages let go: the nodes become the placeholders hydration made (conversationRetention.ts). */
+  | { type: 'messages-released'; nodeIds: string[] }
   | { type: 'history-page-loaded'; nodeId: string; expectedBefore: { seq: number; id: string };
       before: { seq: number; id: string } | null; messages: ChatMessage[]; total: number }
   /** Deferred calls' bodies (DeferredToolCalls), by message: they replace the calls still deferred. */

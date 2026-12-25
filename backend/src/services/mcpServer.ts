@@ -131,10 +131,11 @@ function paramToZod(spec: ParamSpec): z.ZodTypeAny {
     if (spec === "number") return z.number();
     if (spec === "integer") return z.number().int();
     if (spec === "boolean") return z.boolean();
+    if ("anyOf" in spec) return z.union(spec.anyOf.map(paramToZod) as [z.ZodTypeAny, z.ZodTypeAny, ...z.ZodTypeAny[]]);
     if ("array" in spec) return z.array(spec.array === "string" && spec.itemMinLength !== undefined ? z.string().min(spec.itemMinLength) : paramToZod(spec.array));
     const shape: Record<string, z.ZodTypeAny> = {};
     for (const [k, v] of Object.entries(spec.object)) shape[k] = fieldToZod(v);
-    return spec.additionalProperties ? z.object(shape).passthrough() : z.object(shape);
+    return spec.additionalProperties ? z.object(shape).passthrough() : spec.additionalProperties === false ? z.object(shape).strict() : z.object(shape);
 }
 
 function fieldToZod(field: ParamField): z.ZodTypeAny {
@@ -560,8 +561,8 @@ function registerAssistantTools(registerTool: AddTool, slot: McpSlot): void {
                 ownerUserId: slot.ownerUserId,
                 workspaceId: binding.workspaceId,
                 nodeId: binding.nodeId,
-                approveThreadMessage: askUserThreadMessageApprover(slot.onAskUser),
-                approveScheduledJob: askUserScheduledJobApprover(slot.onAskUser),
+                approveThreadMessage: askUserThreadMessageApprover(callAskUser(slot, extra)),
+                approveScheduledJob: askUserScheduledJobApprover(callAskUser(slot, extra)),
                 getActivePageTurnAttribution: slot.getActivePageTurnAttribution,
                 showImage: (inputPath, caption) => showSlotImage(slot, extra?.sink, inputPath, caption),
             }, args);
@@ -602,6 +603,18 @@ interface ToolCallExtra {
     /** The agent's own id for this call, when its client sends one. */
     toolCallId?: string;
 }
+/**
+ * The slot's question channel for one tool call: a card it puts up closes
+ * when the call ends (stopped, or dropped by its client), so an answer never
+ * goes to a call nobody waits for. Every card a tool shows goes through it.
+ */
+function callAskUser(slot: McpSlot, extra: ToolCallExtra | undefined): McpSlot["onAskUser"] {
+    const ask = slot.onAskUser;
+    return ask && (async (questions) => {
+        const answers = await ask(questions, extra?.signal);
+        return extra?.signal?.aborted ? null : answers;
+    });
+}
 /** Gets the arguments as the tool's zod schema parsed them (see hostToolDef). */
 type ToolHandler = (args: any, extra?: ToolCallExtra) => unknown;
 type ToolInputSchema = Record<string, z.ZodTypeAny> | z.ZodTypeAny;
@@ -637,7 +650,7 @@ function taintGated(slot: McpSlot, name: string, handler: ToolHandler, services:
         const gate = taintedMichiToolGate(nodeId, name, args, !!caller);
         if (gate.kind === "refuse") return { content: [{ type: "text" as const, text: `REFUSED: ${gate.reason}` }], isError: true };
         if (gate.kind === "ask") {
-            const refused = await askBeforeTaintedTool(slot.onAskUser, name, args, gate.reason, slot.cwd);
+            const refused = await askBeforeTaintedTool(callAskUser(slot, extra), name, args, gate.reason, slot.cwd);
             if (refused) return refused;
             if (caller) {
                 const current = botCallerForSession({ ...resolveSlotBinding(slot), ownerUserId: slot.ownerUserId,
@@ -755,16 +768,16 @@ function michiToolCatalog(slot: McpSlot, services: BotServices = botServices): M
     for (const name of ['read_settings', 'update_settings'] as const) {
         if (!exposes(name) || isRunOwner(slot.owner)) continue;
         registerTool(name, { ...builtinRegistration(name), annotations: { readOnlyHint: name === 'read_settings' } },
-            (args) => chatSettingsTool(name, { ...resolveSlotBinding(slot), ownerUserId: slot.ownerUserId }, args, askUserApprover(slot.onAskUser, "Settings")));
+            (args, extra) => chatSettingsTool(name, { ...resolveSlotBinding(slot), ownerUserId: slot.ownerUserId }, args, askUserApprover(callAskUser(slot, extra), "Settings")));
     }
     // The open window makes the change; Trash, and any change after outside content, asks on its own card (agents/manageThreadsTool.ts).
     if (exposes("manage_threads") && !isRunOwner(slot.owner)) {
         registerTool("manage_threads", {
             ...builtinRegistration("manage_threads"),
             annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
-        }, args => manageThreadsTool(
+        }, (args, extra) => manageThreadsTool(
             { ...resolveSlotBinding(slot), ownerUserId: slot.ownerUserId, isAgentRun: isRunOwner(slot.owner) },
-            args, askUserApprover(slot.onAskUser, "Threads"),
+            args, askUserApprover(callAskUser(slot, extra), "Threads"),
         ));
     }
     // Its own single-use card asks the user every time (agents/workspaceInstructionsTool.ts).
@@ -772,9 +785,9 @@ function michiToolCatalog(slot: McpSlot, services: BotServices = botServices): M
         registerTool(WORKSPACE_INSTRUCTIONS_TOOL, {
             ...builtinRegistration(WORKSPACE_INSTRUCTIONS_TOOL),
             annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
-        }, (args) => workspaceInstructionsTool(
+        }, (args, extra) => workspaceInstructionsTool(
             { ownerUserId: slot.ownerUserId, workspaceId: resolveSlotBinding(slot).workspaceId },
-            args, askUserApprover(slot.onAskUser, "Instructions"),
+            args, askUserApprover(callAskUser(slot, extra), "Instructions"),
         ));
     }
     for (const [name, { tool, header }] of Object.entries(CHAT_EDIT_TOOLS)) {
@@ -782,9 +795,9 @@ function michiToolCatalog(slot: McpSlot, services: BotServices = botServices): M
         registerTool(name, {
             ...builtinRegistration(name),
             annotations: { readOnlyHint: false, destructiveHint: name !== 'update_user_instructions', openWorldHint: false },
-        }, (args) => tool(
+        }, (args, extra) => tool(
             { ...resolveSlotBinding(slot), ownerUserId: slot.ownerUserId, isAgentRun: false },
-            args, askUserApprover(slot.onAskUser, header),
+            args, askUserApprover(callAskUser(slot, extra), header),
         ));
     }
     const docsTool = listEnabledBuiltinTools().find(tool => tool.name === 'michi_docs');
@@ -1161,7 +1174,7 @@ function michiToolCatalog(slot: McpSlot, services: BotServices = botServices): M
         { description: sendToThreadSpec.description, inputSchema: builtinToZodShape(sendToThreadSpec) },
         async (args, extra) => {
             const binding = resolveSlotBinding(slot);
-            const approver = askUserThreadMessageApprover(slot.onAskUser);
+            const approver = askUserThreadMessageApprover(callAskUser(slot, extra));
             // send_to_thread carries the turn's outside content to the turn it starts (D19), so the gate
             // lets it run; the user's own requestApproval still asks.
             const gate = taintedMichiToolGate(binding.nodeId, SEND_TO_THREAD_TOOL);
@@ -1253,7 +1266,7 @@ function michiToolCatalog(slot: McpSlot, services: BotServices = botServices): M
             registerTool(
                 toolName,
                 { description: spec.description, inputSchema: builtinToZodShape(spec) },
-                async (args) => {
+                async (args, extra) => {
                     const binding = resolveSlotBinding(slot);
                     return scheduledJobTool(
                         toolName,
@@ -1264,7 +1277,7 @@ function michiToolCatalog(slot: McpSlot, services: BotServices = botServices): M
                             isAgentRun: false,
                         },
                         args,
-                        askUserScheduledJobApprover(slot.onAskUser),
+                        askUserScheduledJobApprover(callAskUser(slot, extra)),
                     );
                 },
             );
@@ -1302,7 +1315,6 @@ function michiToolCatalog(slot: McpSlot, services: BotServices = botServices): M
     // auto-approval cannot skip it), and a deletion is reported to the
     // thread's stream so open windows drop the artifact. See agents/artifactTools.ts.
     if (!isRunOwner(slot.owner)) {
-        const approveDeletion = askUserApprover<ArtifactApprovalRequest>(slot.onAskUser, "Artifacts");
         for (const name of ARTIFACT_TOOL_NAMES) {
             if (!exposes(name)) continue;
             registerTool(
@@ -1315,7 +1327,7 @@ function michiToolCatalog(slot: McpSlot, services: BotServices = botServices): M
                         workspaceId: binding.workspaceId,
                         cwd: slot.cwd,
                     }, args, {
-                        approve: approveDeletion,
+                        approve: askUserApprover<ArtifactApprovalRequest>(callAskUser(slot, extra), "Artifacts"),
                         onDeleted: (deleted) => (extra?.sink ?? NO_HOST_EVENTS).emit({ type: "artifact_deleted", payload: deleted }),
                     });
                 },
@@ -1346,7 +1358,7 @@ function michiToolCatalog(slot: McpSlot, services: BotServices = botServices): M
             const questions = parseAskUserQuestions(args?.questions);
             if (typeof questions === "string") return { content: [{ type: "text", text: questions }], isError: true };
             // No time limit: the card waits for the user until the call itself goes.
-            const answers = await slot.onAskUser!(questions, extra?.signal);
+            const answers = await callAskUser(slot, extra)!(questions);
             if (!answers) return { content: [{ type: "text", text: ASK_USER_NOT_ANSWERED }] };
             return { content: [{ type: "text", text: JSON.stringify({ answers }) }] };
         },

@@ -33,6 +33,23 @@
    their right-hand glyphs do (e2e/specs/answer-footer-alignment). */
 .agent-line-run--roster { margin: 10px 0 6px; --agent-line-hang: 0px; }
 .agent-line-run--roster .agent-line { padding: 5px 12px 5px 6px; column-gap: 6px; }
+/* A collaboration fold (LineCollabFold) stands between an answer's footer and
+   the suggestions, so its row keeps that column too: it never hangs, its bubble
+   shares their centre and its chevron ends where their glyphs do. The top
+   margin keeps the gap to the message above within 8px; right before the
+   suggestions the bottom one halves. The fold is marked for that
+   (PaneMessageList): a sibling rule to the suggestions restyles the thread for
+   each message added (e2e/specs/hover-restyle-budget). */
+.agent-line-collabfold { margin-top: calc(8px - max(8px, var(--msg-gap, 10px))); }
+.agent-line-collabfold[data-followups='fold']:nth-last-child(2) { margin-bottom: 6px; }
+/* The background commands line (BackgroundCommandsLine) stands there too. */
+:is(.agent-line-collabfold > .agent-line-run--workfold, .background-commands-line) { --agent-line-hang: 0px; }
+:is(.agent-line-collabfold > .agent-line-run--workfold, .background-commands-line) > .agent-line { padding: 5px 9px 5px 6px; column-gap: 6px; }
+/* On touch the meta line's glyphs are 16px (index.css), so these are too. */
+@media (hover: none) and (pointer: coarse) {
+  :is(.agent-line-collabfold > .agent-line-run--workfold, .background-commands-line) > .agent-line .agent-line__ico :is(.agent-line__svg, [data-spinner]) { width: 16px; height: 16px; }
+}
+.agent-line-collabfold > .agent-line-run--workfold > .agent-line-body > .agent-line-workfold__work::before { left: 9.5px; }
 
 .agent-line {
   display: grid;
@@ -127,7 +144,6 @@ button.agent-line:active { background: var(--agent-line-hover); color: var(--ter
 .agent-line__sentence { position: relative; display: flex; min-width: 0; max-width: 100%; }
 .agent-line__fit { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-line__plus { flex: none; white-space: nowrap; }
-.agent-line__measure { position: absolute; left: 0; top: 0; visibility: hidden; white-space: nowrap; pointer-events: none; }
 .agent-line[aria-expanded='true'] .agent-line__lead.is-sentence { color: var(--term-fg); }
 @media (hover: hover) {
   button.agent-line:hover .agent-line__lead.is-sentence { color: var(--term-mid); }
@@ -166,6 +182,8 @@ button.agent-line:active { background: var(--agent-line-hover); color: var(--ter
   color: var(--term-muted);
   white-space: nowrap;
 }
+/* With nothing to say (the Subagents line on a phone drops "Details") it holds no room. */
+.agent-line__meta:empty { min-width: 0; }
 .agent-line[aria-expanded='true'] .agent-line__meta { color: var(--term-mid); }
 @media (hover: hover) { button.agent-line:hover .agent-line__meta { color: var(--term-mid); } }
 
@@ -177,9 +195,7 @@ button.agent-line:active { background: var(--agent-line-hover); color: var(--ter
 .agent-line--step .agent-line__chev { opacity: 0; transition: opacity var(--t-soft) ease-out; }
 .agent-line--step:is(:hover, :focus-visible, [aria-expanded='true']) .agent-line__chev { opacity: 1; }
 
-/* Rotate the outer SVG: transforming its inner geometry relayouts the document every frame. */
-.agent-line-spin { transform-origin: center; animation: agentLineSpin var(--t-loop-fast) linear infinite; }
-@keyframes agentLineSpin { to { transform: rotate(360deg); } }
+.agent-line-spin { animation: tspin var(--t-loop-fast) linear infinite; }
 
 /* ── Body: step rows, thought prose, payload wells ── */
 .agent-line-body { position: relative; }

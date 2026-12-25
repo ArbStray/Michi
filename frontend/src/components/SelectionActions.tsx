@@ -11,6 +11,8 @@ import { DOCK_ROOM_VAR } from './selectionDockRoom';
 import { isImeComposing } from '../lib/ime';
 import { ArrowUpIcon, BranchIcon, ChatIcon, CloseIcon, PlusIcon } from './terminal/icons';
 import { focusPaneComposer } from './terminal/paneFocus';
+import type { BranchModelSelection } from 'michi-shared';
+import { SelectionBranchModel, type SelectionBranchModelSource } from './SelectionBranchModel';
 
 interface ViewRect {
   left: number;
@@ -99,7 +101,8 @@ export interface SelectionActionsProps {
   /** Opt-in resource identity for serializable file drafts; callers must also key this component. */
   selectionDraftKey?: string;
   /** Branch: create a child thread seeded with the quote + a prompt. False retains the draft. */
-  onBranch: (quoted: string, prompt: string, anchorMessageId?: string, range?: Range, context?: unknown) => void | boolean;
+  onBranch: (quoted: string, prompt: string, anchorMessageId?: string, range?: Range, context?: unknown, selection?: BranchModelSelection) => void | boolean;
+  branchModel?: SelectionBranchModelSource | ((context: unknown) => SelectionBranchModelSource | undefined);
   /**
    * What the Branch action is to the user. 'new-chat' where the conversation
    * cannot branch (the Michi agent's): the same composer and `onBranch`,
@@ -140,6 +143,7 @@ interface SelectionDraft {
   hasContext: boolean;
   mode: Exclude<ComposerMode, 'closed'>;
   prompt: string;
+  branchSelection?: BranchModelSelection;
 }
 
 const DRAFT_STORAGE_KEY = 'michi:selection-drafts:v1';
@@ -241,6 +245,7 @@ export default function SelectionActions({
   selectionDraftKey,
   onBranch,
   branchAs = 'branch',
+  branchModel,
   onComment,
   commentAvailable = true,
   captureSelectionContext,
@@ -250,11 +255,13 @@ export default function SelectionActions({
   const branchWords = BRANCH_WORDS[branchAs];
   const BranchActionIcon = branchAs === 'new-chat' ? PlusIcon : branchAs === 'inline' ? ChatIcon : BranchIcon;
   const [anchor, setAnchor] = useState<Anchor | null>(null);
+  const branchModelSource = typeof branchModel === 'function' ? branchModel(anchor?.context) : branchModel;
   const anchorRef = useRef(anchor);
   anchorRef.current = anchor;
   const popupVisible = anchor !== null;
   const [composerMode, setComposerMode] = useState<ComposerMode>('closed');
   const [prompt, setPrompt] = useState('');
+  const [branchSelection, setBranchSelection] = useState<BranchModelSelection>();
   const [hiddenDraft, setHiddenDraft] = useState<SelectionDraft | null>(null);
   const hiddenDraftRef = useRef(false);
   hiddenDraftRef.current = hiddenDraft !== null;
@@ -296,15 +303,16 @@ export default function SelectionActions({
     setAnchor(restoreDraftAnchor(draft, containerRef.current));
     setComposerMode(draft.mode);
     setPrompt(draft.prompt);
+    setBranchSelection(draft.branchSelection);
   }, [selectionDraftKey, containerRef]);
 
   useEffect(() => {
     if (!selectionDraftKey || !anchor || composerMode === 'closed') return;
     writeDraft(selectionDraftKey, { text: anchor.text, context: anchor.context,
-      hasContext: anchor.hasContext, mode: composerMode, prompt });
+      hasContext: anchor.hasContext, mode: composerMode, prompt, branchSelection });
     // Geometry changes during scrolling do not change the saved draft.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectionDraftKey, anchor?.text, anchor?.context, anchor?.hasContext, composerMode, prompt]);
+  }, [selectionDraftKey, anchor?.text, anchor?.context, anchor?.hasContext, composerMode, prompt, branchSelection]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -457,6 +465,7 @@ export default function SelectionActions({
   }, [containerRef, popupVisible]);
 
   const close = useCallback(() => {
+    setBranchSelection(undefined);
     if (selectionDraftKey) writeDraft(selectionDraftKey, null);
     hiddenDraftRef.current = false;
     setHiddenDraft(null);
@@ -494,7 +503,7 @@ export default function SelectionActions({
       if (popup && popup.contains(e.target as Node)) return;
       if (selectionDraftKey && composerMode !== 'closed') {
         const draft: SelectionDraft = { text: anchor.text, context: anchor.context,
-          hasContext: anchor.hasContext, mode: composerMode, prompt };
+          hasContext: anchor.hasContext, mode: composerMode, prompt, branchSelection };
         writeDraft(selectionDraftKey, draft);
         hiddenDraftRef.current = true;
         setHiddenDraft(draft);
@@ -508,7 +517,7 @@ export default function SelectionActions({
     // click outside doesn't race with the next selectionchange handler.
     window.addEventListener('mousedown', onMouseDown);
     return () => window.removeEventListener('mousedown', onMouseDown);
-  }, [anchor, close, selectionDraftKey, composerMode, prompt]);
+  }, [anchor, close, selectionDraftKey, composerMode, prompt, branchSelection]);
 
   // The textarea is focused in the tap that opens it: iOS raises the keyboard
   // only for a focus made while it handles the tap, not a frame later.
@@ -516,6 +525,7 @@ export default function SelectionActions({
     (mode: Exclude<ComposerMode, 'closed'>) => {
       if (!anchor) return;
       flushSync(() => {
+        setBranchSelection(undefined);
         setComposerMode(mode);
         setPrompt('');
       });
@@ -532,6 +542,7 @@ export default function SelectionActions({
     if (composerMode === 'branch') {
       const args: Parameters<typeof onBranch> = [anchor.text, p, anchor.range ? findMessageIdForRange(anchor.range) : undefined, anchor.range];
       if (anchor.hasContext) args.push(anchor.context);
+      if (branchSelection) { args[4] = anchor.context; args[5] = branchSelection; }
       result = onBranch(...args);
     } else if (composerMode === 'comment') {
       const args: Parameters<typeof onComment> = [anchor.text, p, anchor.range];
@@ -545,7 +556,7 @@ export default function SelectionActions({
     // instead of passing to the pane composer.
     if (composerMode === 'comment') lowerKeyboardFrom(popupRef.current);
     closeFromPopup();
-  }, [anchor, prompt, composerMode, onBranch, onComment, closeFromPopup]);
+  }, [anchor, prompt, composerMode, onBranch, onComment, closeFromPopup, branchSelection]);
 
   const replaceContext = useCallback((context: unknown) => {
     setAnchor((previous) => previous ? { ...previous, context, hasContext: true } : previous);
@@ -698,6 +709,7 @@ export default function SelectionActions({
         setAnchor(restoreDraftAnchor(hiddenDraft, containerRef.current));
         setComposerMode(hiddenDraft.mode);
         setPrompt(hiddenDraft.prompt);
+        setBranchSelection(hiddenDraft.branchSelection);
         hiddenDraftRef.current = false;
         setHiddenDraft(null);
       }}>Resume selection {hiddenDraft.mode === 'branch' ? branchWords.draft : hiddenDraft.mode}</button>
@@ -862,6 +874,7 @@ export default function SelectionActions({
             {preview}
             <div className="sel-actions-sheet-input">
               {input}
+              {composerMode === 'branch' && branchModelSource && <SelectionBranchModel source={branchModelSource} value={branchSelection} onChange={setBranchSelection} />}
               <button
                 type="button"
                 onMouseDown={(e) => e.preventDefault()}
@@ -885,6 +898,7 @@ export default function SelectionActions({
             <div className="sel-actions-term-row">
               {composerMode === 'branch' ? <BranchActionIcon /> : <ChatIcon />}
               {input}
+              {composerMode === 'branch' && branchModelSource && <SelectionBranchModel source={branchModelSource} value={branchSelection} onChange={setBranchSelection} />}
               <button
                 type="button"
                 onMouseDown={(e) => e.preventDefault()}
@@ -1685,6 +1699,22 @@ const TERMINAL_CSS = `
   .sel-actions-term-send:hover:not(:disabled) { background: color-mix(in srgb, var(--sel-tone) 88%, var(--sel-bar-fg)); }
 }
 .sel-actions-term-send:disabled { background: transparent; color: var(--sel-bar-muted); opacity: 0.5; cursor: not-allowed; }
+.sel-actions-model {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  flex-shrink: 0; width: 24px; height: 24px; padding: 0; margin-bottom: 1px;
+  border: 0; border-radius: var(--ui-radius); background: transparent; color: var(--sel-bar-mid);
+  font: inherit; font-size: var(--fs-md); cursor: pointer;
+}
+.sel-actions-model.is-changed { width: auto; max-width: 140px; padding: 0 4px; color: var(--term-mauve); }
+.sel-actions-model svg { flex-shrink: 0; }
+.sel-actions-model .composer-picker-mark { color: inherit; }
+.sel-actions-model span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sel-actions-model:active { background: var(--sel-bar-hover); }
+@media (hover: hover) {
+  .sel-actions-model:hover { background: var(--sel-bar-hover); }
+}
+.sel-actions-term-composer.is-sheet .sel-actions-model { width: 40px; height: 40px; margin-bottom: 0; }
+.sel-actions-term-composer.is-sheet .sel-actions-model.is-changed { width: auto; min-width: 40px; }
 /* Nothing lit to point at (a draft restored without its range, a passage
    whose text changed or that has scrolled away): one line of it above the
    field, under the dotted line its reply will leave. 33px = the row's 11px

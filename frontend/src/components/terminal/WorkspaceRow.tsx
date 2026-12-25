@@ -9,7 +9,7 @@ import { usePrefs } from '../../state/prefs';
 import WorkspaceIcon from './WorkspaceIcon';
 import { workspaceAccent } from './workspaceAccent';
 import ThreadRow, { CARD_FILL, PinMark } from './ThreadRow';
-import { SIDEBAR_ROW_GEOM, spinePadding, WORKSPACE_ICON_GAP, WORKSPACE_ICON_SIZE, type RowGeom } from './sidebarRowStyle';
+import { sidebarRowGeom, rowPadding, spinePadding, WORKSPACE_ICON_GAP, WORKSPACE_ICON_SIZE, type RowGeom } from './sidebarRowStyle';
 import { ChevronRightIcon, FolderIcon, FolderOpenIcon, MoreIcon, PlusIcon } from './icons';
 import { SidebarBranchGroup } from './sidebar/SidebarBranchGroup';
 import { UnreadDot } from './UnreadDot';
@@ -23,7 +23,10 @@ import { cachedBranchChildrenOf } from '../../state/branchChildrenCache';
 import { buildWorkspaceRowContextMenu } from '../../lib/workspaceRowContextMenu';
 import type { Project, Tree, ProjectEdge, ChatNodeState } from '../../state/chatTypes';
 import { useChatPanes, useChatProjects, useStructuralSelector } from '../../state/chatStore';
-import { useProjectNodeStatuses, useUnreadSelector } from '../../state/nodeStatusHooks';
+import { sameIdSet, useProjectNodeStatuses, useUnreadSelector } from '../../state/nodeStatusHooks';
+import { recentKindOf } from '../../state/conversationOrigin';
+import { isSidebarConversationNode } from '../../state/conversationVisibility';
+import { capRows } from './activityTruncation';
 import {
   nodeOpenState,
   subtreeOpenState,
@@ -33,6 +36,8 @@ import {
   orderPinnedFirst,
   flattenBranches,
   showsFocusedBranch,
+  nodeAttention,
+  isNodeUnread,
   type NodePinnedAt,
   type OpenState,
   type RowAttention,
@@ -167,7 +172,7 @@ function WorkspaceRow({
 }: Props) {
   const { prefs } = usePrefs();
   const prefetchIntent = useTreePrefetchIntent(project.trees.find((tree) => tree.id === project.activeTreeId)?.rootNodeId ?? null);
-  const geom = SIDEBAR_ROW_GEOM;
+  const geom = sidebarRowGeom(phoneDrawer);
   const accent = workspaceAccent(project.id);
   // When chat view is hidden (Map/Digest/etc.), surface a subtle marker on the
   // active workspace row so the user knows which workspace context they're in.
@@ -269,28 +274,42 @@ function WorkspaceRow({
   // Pinned trees always visible — preview limit applies only to unpinned.
   const pinnedTrees = filteredLiveTrees.filter((t) => !!t.pinnedAt);
   const unpinnedTrees = filteredLiveTrees.filter((t) => !t.pinnedAt);
-  // The active tree must stay visible even when its recency rank falls past
-  // the visible limit (opening a historical thread via search/palette does NOT
-  // bump lastActiveAt) — append it below the visible slice so the sidebar
-  // can reveal & scroll to it.
-  // One thread over the limit would cost the row that says "Show 1 more": show the thread instead.
-  const shownLimit = unpinnedTrees.length - threadVisibleLimit === 1 ? threadVisibleLimit + 1 : threadVisibleLimit;
-  const visibleUnpinned = unpinnedTrees.slice(0, shownLimit);
-  const activeBeyondCap =
-    activeTreeId !== null
-    && !pinnedTrees.some((t) => t.id === activeTreeId)
-    && !visibleUnpinned.some((t) => t.id === activeTreeId)
-      ? unpinnedTrees.find((t) => t.id === activeTreeId)
-      : undefined;
+  const workRunning = useRunningWorkNodeIds();
+  const questions = useWaitingOnYouNodeIds();
+  // Never behind "Show more": a thread with a conversation that runs, waits on you or failed, and one you
+  // started whose reply you have not read.
+  const exemptSelector = useCallback((nodes: Record<string, ChatNodeState>) => {
+    const exempt = new Set<string>();
+    const now = Date.now();
+    for (const tree of liveTrees) {
+      if (tree.pinnedAt) continue;
+      const yours = recentKindOf(nodes[tree.rootNodeId]) === 'yours';
+      const pending = [tree.rootNodeId];
+      const seen = new Set<string>();
+      for (let id = pending.pop(); id; id = pending.pop()) {
+        if (seen.has(id)) continue;
+        seen.add(id);
+        const node = nodes[id];
+        if (!node || node.deletedAt || !isSidebarConversationNode(node)) continue;
+        if (node.status === 'streaming' || workRunning.has(id)
+          || nodeAttention(id, node, focusedNodeId, now, questions) !== 'none'
+          || (yours && isNodeUnread(node, focusedNodeId))) {
+          exempt.add(tree.id);
+          break;
+        }
+        pending.push(...(branchChildrenOf.get(id) ?? []));
+      }
+    }
+    return exempt;
+  }, [liveTrees, focusedNodeId, questions, workRunning, branchChildrenOf]);
+  const exemptTrees = useStructuralSelector(exemptSelector, sameIdSet);
+  // The open thread stays listed wherever its recency falls: opening an old one from search doesn't bump lastActiveAt.
+  const pageAt = (limit: number) =>
+    capRows(unpinnedTrees, limit, (tree) => exemptTrees.has(tree.id), (tree) => tree.id === activeTreeId);
+  const capped = pageAt(threadVisibleLimit);
   const displayedLiveTrees = forceExpand
     ? filteredLiveTrees
-    : (() => {
-        const sliced = [...pinnedTrees, ...visibleUnpinned];
-        if (activeBeyondCap && !sliced.some((t) => t.id === activeBeyondCap.id)) {
-          sliced.push(activeBeyondCap);
-        }
-        return sliced;
-      })();
+    : [...pinnedTrees, ...capped.shown];
   const shownTreeIds = displayedLiveTrees.map((t) => t.id);
   // When a send or reply bumps a thread's lastActiveAt (touch-tree), sortTrees
   // puts it first and the rows between glide to their new places; under the
@@ -302,7 +321,6 @@ function WorkspaceRow({
   React.useLayoutEffect(() => { previousFilter.current = forceExpand; }, [forceExpand]);
 
   // Conversations whose workflow or background agents still run after their turn ended.
-  const workRunning = useRunningWorkNodeIds();
   const getNodeOpenState = useCallback(
     (id: string): OpenState =>
       nodeOpenState(id, openPanes, focusedPane, nodeStatuses[id] ?? 'idle', workRunning.has(id)),
@@ -331,7 +349,6 @@ function WorkspaceRow({
   // Folded, the workspace says the strongest thing inside it needs (R2): a
   // thread waiting on you, else one whose last turn failed. Open, its rows say
   // it themselves.
-  const questions = useWaitingOnYouNodeIds();
   const wsAttentionSelector = useCallback(
     (nodes: Record<string, ChatNodeState>): RowAttention =>
       workspaceExpanded || forceExpand ? 'none' : workspaceAttention(project, nodes, focusedNodeId, Date.now(), branchChildrenOf, questions),
@@ -442,24 +459,29 @@ function WorkspaceRow({
           // Activity's Today/Yesterday label — so a workspace no longer looks
           // like a peer of the threads beneath it. It stays a real button
           // (onClick / onContextMenu / draggable are untouched); only the paint
-          // changes. A folder glyph in front of the name marks it as a
-          // container, and its threads step in to sit under the name.
+          // changes. In the phone drawer a folder glyph in front of the name
+          // marks it as a container, and its threads step in to sit under the
+          // name. The desktop has no glyph: the name and its threads start on
+          // the one spine, and the name is the quieter of the two (owner
+          // 2026-12-23).
           ...(geom.workspaceAsHeader
             ? {
                 // Vertical padding is SYMMETRIC so the name and the folder glyph
                 // share one centre line. marginTop keeps 17px of air above the
                 // name; the 3px below binds the header to the threads it heads.
                 // A folded workspace under a folded one takes 2px instead.
-                padding: `3px ${spinePadding(geom, geom.rightGap)} 3px ${spinePadding(geom, geom.titleX)}`,
+                // A Row: its box bleeds as the thread rows' do (rowPadding).
+                padding: `3px ${rowPadding(geom).paddingRight} 3px ${rowPadding(geom).paddingLeft}`,
                 marginTop: 'var(--sb-ws-head-gap, 14px)',
-                ['--ws-head-right' as string]: spinePadding(geom, geom.rightGap),
-                // Same size as the thread titles it heads — at 11.5px it read as
-                // a different tier of thing entirely. The folder glyph and the
-                // indent of its threads are what set it apart from a thread, so
-                // it keeps the rows' Regular weight.
-                fontSize: 'var(--sb-fs, var(--fs-xl))',
+                ['--ws-head-right' as string]: rowPadding(geom).paddingRight,
+                // Phone drawer: the same size as the thread titles it heads — at
+                // 11.5px it read as a different tier of thing entirely. The
+                // folder glyph and the indent of its threads are what set it
+                // apart from a thread, so it keeps the rows' Regular weight.
+                // Desktop: with neither, it is a step smaller and muted.
+                fontSize: geom.flush ? 'var(--fs-lg)' : 'var(--sb-fs, var(--fs-xl))',
                 fontWeight: 400,
-                color: 'var(--term-fg)',
+                color: geom.flush ? 'var(--term-muted)' : 'var(--term-fg)',
                 // Translucent so it tints the sidebar glass instead of covering it.
                 background: menu || false ? CARD_FILL : undefined,
               }
@@ -473,11 +495,12 @@ function WorkspaceRow({
           fontFamily: 'var(--ui-font)',
         }}
       >
-        {/* Card modes: a folder glyph in front of the name — closed when the
-            workspace is collapsed, open when its threads are showing. Neutral
-            ink rather than a per-workspace hue; the active workspace's glyph is
-            the darker one. */}
-        {geom.workspaceAsHeader && (
+        {/* Card modes in the phone drawer: a folder glyph in front of the name —
+            closed when the workspace is collapsed, open when its threads are
+            showing. Neutral ink rather than a per-workspace hue; the active
+            workspace's glyph is the darker one. The desktop has none: there a
+            folded workspace keeps the › after its name showing instead. */}
+        {geom.workspaceAsHeader && !geom.flush && (
           <span
             aria-hidden
             data-testid="workspace-folder-icon"
@@ -565,7 +588,8 @@ function WorkspaceRow({
                     flexShrink: 0,
                     padding: '0 3px',
                     background: 'var(--term-alt)',
-                    lineHeight: '14px',
+                    // Room for the desktop's 13px text; the phone drawer's is 12px.
+                    lineHeight: geom.flush ? '15px' : '14px',
                   }}
                 >
                   +{project.folders!.length - 1}
@@ -584,7 +608,8 @@ function WorkspaceRow({
                   flexShrink: 0,
                   transition: 'transform var(--t-soft) ease-out',
                   transform: workspaceExpanded ? 'rotate(90deg)' : 'rotate(0deg)',
-                  ...(menu ? { opacity: 1, pointerEvents: 'auto' as const } : {}),
+                  // Without a folder glyph the › is what says a workspace is folded: it stays while it is.
+                  ...(menu || (geom.flush && !(workspaceExpanded || forceExpand)) ? { opacity: 1, pointerEvents: 'auto' as const } : {}),
                 }}
               >
                 <ChevronRightIcon size="sm" />
@@ -605,7 +630,7 @@ function WorkspaceRow({
                   setMenu((open) => (open?.trigger === trigger ? null : { x: rect.left, y: rect.bottom + 4, trigger }));
                 }}
               >
-                <MoreIcon size="lg" />
+                <MoreIcon />
               </button>
               </HoverTip>
               <HoverTip label="New thread in this workspace">
@@ -685,7 +710,7 @@ function WorkspaceRow({
               resortTransition: resort.transition,
             }),
           )}
-          {!forceExpand && unpinnedTrees.length > shownLimit && (
+          {!forceExpand && capped.hidden > 0 && (
             <button
               type="button"
               className="sb-flush show-more-toggle"
@@ -701,7 +726,7 @@ function WorkspaceRow({
               }}
             >
               {/* The number the click brings in, not the number still hidden. */}
-              Show {Math.min(THREAD_PAGE_SIZE, unpinnedTrees.length - threadVisibleLimit)} more
+              Show {pageAt(threadVisibleLimit + THREAD_PAGE_SIZE).shown.length - capped.shown.length} more
             </button>
           )}
 
@@ -797,6 +822,7 @@ function renderThread(args: {
         }}
         moveTargets={moveTargets}
         indent={geom.workspaceIconSlot}
+        phoneDrawer={phoneDrawer}
       />
       {threadOpen && hasBranches && (
             <SidebarBranchGroup

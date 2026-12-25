@@ -131,7 +131,7 @@ for (const width of [1280, 390]) {
       await expect(table).toHaveClass(/michi-table-settled/);
       // Cards are marked wherever a header row allows them; only the phone's CSS draws them (index.css).
       await expect(table).toHaveAttribute('data-cards', '');
-      await expect.poll(() => table.evaluate((el) => getComputedStyle(el.querySelector('tbody tr')!).display)).toBe(width === 390 ? 'block' : 'table-row');
+      await expect.poll(() => table.evaluate((el) => getComputedStyle(el.querySelector('tbody tr')!).display)).toBe(width === 390 ? 'grid' : 'table-row');
       await page.waitForTimeout(400);
       const ended = await readEnd();
       const settledFrom = ended.findIndex((f) => f.settled);

@@ -16,7 +16,7 @@ const mocks = vi.hoisted(() => ({
   revealBackendNode: vi.fn(async () => true),
   usePageIdentity: null as unknown,
   ownerOverrides: {} as Record<string, unknown>,
-  pages: [] as Array<{ id: string; helperNodeId: string | null }>,
+  pages: [] as Array<{ id: string; helperNodeId: string | null; title?: string }>,
   sourceNodeId: 'helper-node',
   nodes: {} as Record<string, { projectId: string; pageId?: string | null }>,
 }));
@@ -70,10 +70,14 @@ vi.mock('../pageview/PageView', () => ({
     <div data-testid="saved-page-view" data-page-id={page.id} data-pane-id={viewed.id} data-read-only-reason={readOnlyReason ?? ''} />
   ),
 }));
-vi.mock('./NativeDatabase', () => ({ default: ({ onAskDraft }: { onAskDraft?: (text: string) => void }) => <button type="button" onClick={() => onAskDraft?.('Help with this database view')}>Ask database helper</button> }));
+vi.mock('./NativeDatabase', () => ({ default: ({ onAskDraft, onNavigatePage }: { onAskDraft?: (text: string) => void; onNavigatePage?: (pageId: string) => void }) => <>
+  <button type="button" onClick={() => onAskDraft?.('Help with this database view')}>Ask database helper</button>
+  <button type="button" onClick={() => onNavigatePage?.('page-2')}>Open row page</button>
+</> }));
 vi.mock('./components/CustomBlock', () => ({ CustomBlock: ({ onAskDraft }: { onAskDraft?: (text: string) => void }) => <button type="button" onClick={() => onAskDraft?.('Help with this component')}>Ask component helper</button> }));
 
 import PagePane from './PagePane';
+import { PageBesideContext } from '../../../state/pages/pageBeside';
 
 describe('PagePane', () => {
   beforeEach(() => {
@@ -182,6 +186,25 @@ describe('PagePane', () => {
       detail: { pageId: 'page-1', workspaceId: 'owner-ws', backendConnectionId: 'backend-a' },
     }));
     window.removeEventListener('michi:open-native-page', onRoute);
+  });
+
+  it('opens a page linked from it beside it in the Dashboard, and as its own view where nothing sits beside', () => {
+    const onRoute = vi.fn();
+    const beside = vi.fn();
+    mocks.pages = [{ id: 'page-2', helperNodeId: null, title: 'Risks' }];
+    window.addEventListener('michi:open-native-page', onRoute);
+    try {
+      const view = render(<PageBesideContext.Provider value={beside}><PagePane item={item} /></PageBesideContext.Provider>);
+      fireEvent.click(screen.getByRole('button', { name: 'Open row page' }));
+      expect(beside).toHaveBeenCalledExactlyOnceWith({ pageId: 'page-2', workspaceId: 'owner-ws', backendConnectionId: 'backend-a', title: 'Risks' });
+      expect(onRoute).not.toHaveBeenCalled();
+      view.unmount();
+      render(<PagePane item={item} />);
+      fireEvent.click(screen.getByRole('button', { name: 'Open row page' }));
+      expect(onRoute).toHaveBeenCalledOnce();
+    } finally {
+      window.removeEventListener('michi:open-native-page', onRoute);
+    }
   });
 
   it('passes read-only state through for an archived or deleted owner workspace', () => {

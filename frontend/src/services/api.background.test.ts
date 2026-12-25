@@ -79,9 +79,12 @@ describe('background SSE', () => {
     const cancel = streamMessage('echo-node', 'local', {}, { turnId: 'echo-turn' });
     const onTurnStart = vi.fn();
     const onDisconnect = vi.fn();
-    subscribeBackground(() => ({ onTurnStart }), { onDisconnect });
+    // The hole check never sees the echo: its cursors are the direct stream's.
+    const resyncFor = vi.fn(() => true);
+    subscribeBackground(() => ({ onTurnStart }), { onDisconnect, resyncFor });
     await vi.waitFor(() => expect(onDisconnect).toHaveBeenCalledTimes(1));
     expect(onTurnStart).not.toHaveBeenCalled();
+    expect(resyncFor).not.toHaveBeenCalled();
     cancel();
     subscribeBackground(() => ({ onTurnStart }), { onDisconnect });
     await vi.waitFor(() => expect(onDisconnect).toHaveBeenCalledTimes(2));

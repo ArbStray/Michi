@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { fireEvent, render } from '@testing-library/react';
+import { PaneReadingContext, type PaneReading } from './PaneReadingContext';
 import { MessageBlock } from './MessageBlock';
 import type { AssistantBlock, ChatMessage, SubagentInfo, ToolCallState } from '../../state/chatTypes';
 
@@ -19,8 +20,14 @@ const blocks: AssistantBlock[] = [
 ];
 const message: ChatMessage = { id: 'a1', role: 'assistant', text: NOTE + FINAL, toolCalls: tools, blocks, streaming: false };
 
-function renderTurn(m: ChatMessage, opts: { hideActions?: boolean; subagents?: SubagentInfo[] } = {}) {
-  return render(
+function renderTurn(m: ChatMessage, opts: { hideActions?: boolean; subagents?: SubagentInfo[]; reading?: PaneReading } = {}) {
+  return render(turn(m, opts));
+}
+
+function turn(m: ChatMessage, opts: { hideActions?: boolean; subagents?: SubagentInfo[]; reading?: PaneReading } = {}) {
+  return (
+    <PaneReadingContext.Provider value={opts.reading ?? null}>
+    <div data-msg-id={m.id}>
     <MessageBlock
       m={m}
       index={1}
@@ -31,7 +38,9 @@ function renderTurn(m: ChatMessage, opts: { hideActions?: boolean; subagents?: S
       usageInfo={m.streaming ? undefined : { durationMs: 64_900 }}
       hideActions={opts.hideActions}
       subagents={opts.subagents}
-    />,
+    />
+    </div>
+    </PaneReadingContext.Provider>
   );
 }
 
@@ -88,5 +97,43 @@ describe('MessageBlock — Work fold', () => {
     };
     const row = renderTurn(withRelayed, { subagents: [agent] }).getByRole('button', { name: /Worked for/ });
     expect(row.textContent).not.toMatch(/failed/);
+  });
+});
+
+describe('MessageBlock — Work fold and the reader', () => {
+  const shown = (view: ReturnType<typeof render>) => view.getByRole('button', { name: /Worked for/ }).getAttribute('aria-expanded');
+  const pane = (): PaneReading => ({ openFolds: new Set(), position: { current: null } });
+
+  it('comes back open in the pane it was opened in, and shut in another', () => {
+    const reading = pane();
+    const first = renderTurn(message, { reading });
+    fireEvent.click(first.getByRole('button', { name: /Worked for/ }));
+    first.unmount();
+    const again = renderTurn(message, { reading });
+    expect(shown(again)).toBe('true');
+    again.unmount();
+    expect(shown(renderTurn(message, { reading: pane() }))).toBe('false');
+  });
+
+  it('comes back with the steps open that were open inside it', () => {
+    const reading = pane();
+    const step = (view: ReturnType<typeof render>) => view.getByRole('button', { name: /Check git status/ });
+    const first = renderTurn(message, { reading });
+    fireEvent.click(first.getByRole('button', { name: /Worked for/ }));
+    fireEvent.click(step(first));
+    first.unmount();
+    const again = renderTurn(message, { reading });
+    expect(step(again).getAttribute('aria-expanded')).toBe('true');
+    expect(again.getByRole('button', { name: /Merge the fix branch/ }).getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it.each([['its work', NOTE, 'true'], ['its answer', FINAL, 'false']])('as a turn ends with the reader in %s', (_where, text, open) => {
+    const reading = pane();
+    const live = { ...message, streaming: true };
+    const view = renderTurn(live, { reading });
+    const block = view.getByText(text);
+    reading.position.current = { width: 600, columnWidth: 560, first: 'a1', atEnd: false, block, frame: block.closest<HTMLElement>('[data-msg-id]'), offset: 0, share: 0 };
+    view.rerender(turn(message, { reading }));
+    expect(shown(view)).toBe(open);
   });
 });

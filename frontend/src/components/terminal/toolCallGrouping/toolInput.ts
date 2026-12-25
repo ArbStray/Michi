@@ -1,6 +1,7 @@
 import { extractToolUsePurpose } from 'michi-shared';
 import type { ToolCallState } from '../../../state/chatTypes';
 import { unwrapShell } from './commandPhrase';
+import { memoByTool } from './toolMemo';
 
 export function compactWhitespace(value: string | undefined): string | undefined {
   const compact = value?.replace(/\s+/g, ' ').trim();
@@ -45,13 +46,17 @@ function regexStringField(detail: string | undefined, keys: string[]): string | 
  * input and detail are read by a dozen helpers each render (toolKind, its
  * phrase, outcome, payload, effect), each once a JSON.parse of the same text.
  */
-export const PARSED_DETAIL_BUDGET = 4 * 1024 * 1024;
+export const PARSED_DETAIL_BUDGET = 1024 * 1024;
 // By content, least recently used first: a streaming input that grows is a
 // new key, and the old one ages out. Callers only read the objects.
 const parsedDetails = new Map<string, Record<string, unknown> | null>();
 let parsedDetailChars = 0;
 
+/** @testonly How often parseDetailObject was asked (`calls`) and how often it ran JSON.parse (`parses`). */
+export const parseDetailStats = { calls: 0, parses: 0 };
+
 export function parseDetailObject(detail: string | undefined): Record<string, unknown> | null {
+  parseDetailStats.calls += 1;
   if (!detail || !/^\s*\{/.test(detail)) return null;
   const cached = parsedDetails.get(detail);
   if (cached !== undefined) {
@@ -59,6 +64,7 @@ export function parseDetailObject(detail: string | undefined): Record<string, un
     parsedDetails.set(detail, cached);
     return cached;
   }
+  parseDetailStats.parses += 1;
   let result: Record<string, unknown> | null = null;
   try {
     const parsed = JSON.parse(detail);
@@ -117,12 +123,12 @@ function looksLikeToolArg(value: string): boolean {
  * not be treated as purpose. Returns undefined when the field is absent so
  * renderers fall back to name + command detail.
  */
-export function toolPurpose(tool: ToolCallState): string | undefined {
+export const toolPurpose = memoByTool((tool: ToolCallState): string | undefined => {
   return clampLine(
     extractToolUsePurpose(tool.inputJson) ?? extractToolUsePurpose(tool.detail),
     ROW_DETAIL_MAX,
   );
-}
+});
 
 /**
  * One-line technical argument for a tool row ("npm test", a file path,
@@ -168,7 +174,7 @@ export function inputField(tool: ToolCallState, keys: string[]): string | undefi
 }
 
 /** The command as typed, out of a `zsh -lc '…'` wrapper: newlines kept, since they separate commands and end heredocs. */
-export function toolCommand(tool: ToolCallState): string | undefined {
+export const toolCommand = memoByTool((tool: ToolCallState): string | undefined => {
   for (const raw of [tool.inputJson, tool.detail]) {
     if (!raw?.trim().startsWith('{')) continue;
     const obj = parseDetailObject(raw);
@@ -177,9 +183,9 @@ export function toolCommand(tool: ToolCallState): string | undefined {
   }
   const value = inputField(tool, ['command', 'cmd']);
   return value && unwrapShell(value);
-}
+});
 
-export function toolPath(tool: ToolCallState): string | undefined {
+export const toolPath = memoByTool((tool: ToolCallState): string | undefined => {
   const path = inputField(tool, ['file_path', 'filePath', 'path', 'notebook_path']);
   if (path) return path;
   // Kiro reads several files in one call: {operations: [{path}, …]}.
@@ -187,8 +193,8 @@ export function toolPath(tool: ToolCallState): string | undefined {
   const op = Array.isArray(ops) ? (ops[0] as Record<string, unknown> | undefined) : undefined;
   const first = op?.path ?? (Array.isArray(op?.image_paths) ? op.image_paths[0] : undefined);
   return typeof first === 'string' ? first : undefined;
-}
+});
 
-export function toolPattern(tool: ToolCallState): string | undefined {
+export const toolPattern = memoByTool((tool: ToolCallState): string | undefined => {
   return inputField(tool, ['pattern', 'query', 'glob']);
-}
+});

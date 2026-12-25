@@ -430,7 +430,7 @@ export function useSmooth(
   const totalGraphemesRef = useRef(0);      // total graphemes received since streaming start
   const streamStartAtRef = useRef<number | null>(null); // when streaming started
   const lastBurstAtRef = useRef<number | null>(null);   // timestamp of previous burst boundary
-  const graphemesAtLastBurstRef = useRef(0);            // totalGraphemes at last burst boundary
+  const graphemesAtLastBurstRef = useRef(0);            // totalGraphemes before the last burst began
 
   configRef.current = config;
   profileRef.current = profile;
@@ -896,10 +896,13 @@ export function useSmooth(
           // Calculate throughput from the interval between this burst and the last.
           // This responds quickly to burst-size changes (CJK vs ASCII, code vs prose)
           // instead of being anchored by the cold-start average.
+          // `delta` belongs to the burst it starts: one that spans two frames would
+          // otherwise count twice, or not at all.
+          const graphemesBefore = totalGraphemesRef.current - delta;
           const lastBurstAt = lastBurstAtRef.current;
           if (lastBurstAt !== null) {
             const intervalMs = now - lastBurstAt;
-            const intervalGraphemes = totalGraphemesRef.current - graphemesAtLastBurstRef.current;
+            const intervalGraphemes = graphemesBefore - graphemesAtLastBurstRef.current;
             if (intervalMs > 100 && intervalGraphemes > 0) {
               const intervalThroughput = (intervalGraphemes * 1000) / intervalMs;
               const alpha = LEAKY_CONTROLLER_CONFIGS[configRef.current.name].throughputEmaAlpha;
@@ -912,7 +915,7 @@ export function useSmooth(
             }
           }
           lastBurstAtRef.current = now;
-          graphemesAtLastBurstRef.current = totalGraphemesRef.current;
+          graphemesAtLastBurstRef.current = graphemesBefore;
         }
       }
       lastArrivalAtRef.current = now;

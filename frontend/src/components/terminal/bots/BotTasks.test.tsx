@@ -1,3 +1,5 @@
+import { formatChord } from '../../../lib/chord';
+import { DEFAULT_KEYMAP } from '../../../state/keymap';
 import { describe, expect, it, vi } from 'vitest';
 import type { ComponentProps } from 'react';
 import { fireEvent, render, screen, within } from '@testing-library/react';
@@ -67,7 +69,7 @@ describe('BotTasksPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Show 2 more' }));
     expect(rowsIn('Done')).toHaveLength(17);
     expect(screen.queryByRole('button', { name: /^Show/ })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: '3 older · ⌘K' }));
+    fireEvent.click(screen.getByRole('button', { name: `3 older · ${formatChord(DEFAULT_KEYMAP.chordOf('palette.toggle')!)}` }));
     expect(calls.older).toHaveBeenCalledOnce();
   });
 

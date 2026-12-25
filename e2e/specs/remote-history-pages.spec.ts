@@ -121,6 +121,23 @@ test('a jump to a message older than the loaded page reads back to it', async ({
   expect(errors).toEqual([]);
 });
 
+for (const [name, seq, shown] of [['reads back to the saved place', 40, 40], ['opens at the end when its saved place is gone', 999, 119]] as const) {
+  test(`a conversation left on a page older than its first ${name}`, async ({ page }) => {
+    const { reads, errors, remote, nodeId, messageId } = await pagedRemote(page);
+    await page.addInitScript(([node, anchorId]) => localStorage.setItem('michi:paneScrollAnchors',
+      JSON.stringify([[node, { anchorId, offset: -6, atBottom: false, lastSeen: 120 }]])), [nodeId, messageId(seq)]);
+    await page.reload();
+    await remote.getByText('Long conversation', { exact: true }).click();
+    await expect(page.getByText(`History item ${shown}`, { exact: true })).toBeInViewport();
+    if (seq === shown) {
+      const top = () => page.locator(`[data-msg-id="${messageId(seq)}"]`).evaluate((el) => el.getBoundingClientRect().top - el.closest('.terminal-pane__transcript')!.getBoundingClientRect().top);
+      await expect.poll(top).toBeCloseTo(-6, 0);
+    }
+    expect(reads.some((url) => url.searchParams.has('beforeSeq'))).toBe(true);
+    expect(errors).toEqual([]);
+  });
+}
+
 test('find reads the older pages before it counts', async ({ page }) => {
   const { nodeId } = await pagedRemote(page);
   await page.evaluate((node) => window.dispatchEvent(new CustomEvent('michi:open-pane-find', { detail: { nodeId: node } })), nodeId);
@@ -128,4 +145,6 @@ test('find reads the older pages before it counts', async ({ page }) => {
   await pane.locator('.t-pane-find-input').fill('History item 3');
   // "History item 3" and 30 to 39, all on pages older than the first one.
   await expect(pane.locator('.t-pane-find-counter')).toHaveText('1 / 11');
+  // The pages land above the reader, who is still at the end.
+  await expect(page.getByText('History item 119', { exact: true })).toBeInViewport();
 });

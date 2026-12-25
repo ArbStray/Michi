@@ -44,8 +44,8 @@ export interface PaneShell {
  * any future pane). Encapsulates:
  *
  *  - flex column layout
- *  - theme-driven border/radius/shadow
- *  - paneRules-gated right divider
+ *  - theme-driven border/radius/shadow; no divider of its own: the strip
+ *    draws the one line between panes (index.css --term-pane-line)
  *  - focus recede: a `.terminal-pane__recede` element (index.css) under the
  *    pane's content, whose own opacity fades the palette's deep surface in
  *    over the pane's. Only the surface sinks — the text, code and controls
@@ -78,9 +78,6 @@ export function usePaneShellStyle(nodeId: string, { dim = true }: { dim?: boolea
       flexDirection: 'column',
       background: 'var(--term-pane-bg, var(--term-surface))',
       border: 'var(--term-pane-border, none)',
-      borderRight: prefs.paneRules
-        ? 'var(--term-pane-divider, 1px solid var(--term-line))'
-        : 'none',
       borderRadius: 'var(--term-pane-radius, 0px)',
       boxShadow: 'var(--term-pane-shadow, none)',
       minWidth: 0,
@@ -96,7 +93,7 @@ export function usePaneShellStyle(nodeId: string, { dim = true }: { dim?: boolea
       isolation: dim ? 'isolate' : undefined,
       position: 'relative',
     }),
-    [dim, prefs.paneRules],
+    [dim],
   );
   const recede = useMemo(
     () => (dim ? createElement('div', { className: 'terminal-pane__recede', 'aria-hidden': true, style: { opacity: recedeOpacity } }) : null),

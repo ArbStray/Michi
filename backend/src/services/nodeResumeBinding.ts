@@ -32,7 +32,8 @@ export function normalizeResumeBinding(nodeId: string, fields: ResumeBindingFiel
 
 export function writeNodeResumeBinding(db: DatabaseSync, nodeId: string, fields: ResumeBindingFields): void {
   const binding = normalizeResumeBinding(nodeId, fields);
-  // A resumed session may not report its mode. Keep the stored mode until the session supplies one.
+  // A resumed session may not report its mode. Keep the stored mode until the session supplies one;
+  // another runtime's (or Kiro engine's) mode is not this session's.
   const result = db.prepare(`
     UPDATE nodes
        SET acp_session_id = ?,
@@ -43,7 +44,9 @@ export function writeNodeResumeBinding(db: DatabaseSync, nodeId: string, fields:
            model_id = ?,
            reasoning = ?,
            resume_fingerprint = ?,
-           current_mode_id = COALESCE(?, current_mode_id)
+           current_mode_id = CASE WHEN runtime_id IS NULL
+               OR (runtime_id = ? AND COALESCE(runtime_engine, 'v2') = COALESCE(?, 'v2'))
+             THEN COALESCE(?, current_mode_id) ELSE ? END
      WHERE id = ?
   `).run(
     binding.acp_session_id,
@@ -54,6 +57,9 @@ export function writeNodeResumeBinding(db: DatabaseSync, nodeId: string, fields:
     binding.model_id,
     binding.reasoning,
     binding.resume_fingerprint,
+    binding.runtime_id,
+    binding.runtime_engine,
+    binding.current_mode_id,
     binding.current_mode_id,
     nodeId,
   );

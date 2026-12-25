@@ -7,11 +7,11 @@ describe('MarkdownContent CJK emphasis', () => {
   afterEach(() => vi.useRealTimers());
 
   it.each([
-    ['paragraph', '**免费试用不算付费。**12/10 有人遇到强制四周试用。', 'p > strong', '免费试用不算付费。'],
-    ['bullet', '- **金卡 Uber One offer，不能套用白金的结论。**10/27 已有明确报告。', 'li > strong', '金卡 Uber One offer，不能套用白金的结论。'],
-    ['numbered item', '1. **反复退会员不是无限可用。**有人第二次就被拒。', 'li > strong', '反复退会员不是无限可用。'],
-    ['quote', '> **存下的是 Uber 余额，不是现金。**你在日本。', 'blockquote strong', '存下的是 Uber 余额，不是现金。'],
-    ['table', '| 限制 |\n| --- |\n| **旧方法仍有人成功，但近期容易卡住。**12/6 有人失败。 |', 'td > strong', '旧方法仍有人成功，但近期容易卡住。'],
+    ['paragraph', '**示例文字可以加粗。**12/10 有人更新了示例文档。', 'p > strong', '示例文字可以加粗。'],
+    ['bullet', '- **示例分组 Alpha，不能套用 Beta 的结论。**10/27 已有示例报告。', 'li > strong', '示例分组 Alpha，不能套用 Beta 的结论。'],
+    ['numbered item', '1. **反复点击按钮不会重复提交。**第二次点击会被忽略。', 'li > strong', '反复点击按钮不会重复提交。'],
+    ['quote', '> **保存的是当前草稿，不是成品。**稍后可以继续编辑。', 'blockquote strong', '保存的是当前草稿，不是成品。'],
+    ['table', '| 限制 |\n| --- |\n| **旧格式仍可读取，但新格式更易编辑。**12/6 更新示例。 |', 'td > strong', '旧格式仍可读取，但新格式更易编辑。'],
     ['Japanese', '**句読点を含む強調。**次の文。', 'p > strong', '句読点を含む強調。'],
     ['Korean', '**괄호를 포함한 강조(문장)**다음 문장.', 'p > strong', '괄호를 포함한 강조(문장)'],
   ])('renders %s emphasis without an opt-in profile', (_name, text, selector, expected) => {
@@ -37,8 +37,8 @@ describe('MarkdownContent CJK emphasis', () => {
 
   it('keeps emphasis when a closing marker arrives in chunks and the answer settles', () => {
     vi.useFakeTimers();
-    const prefix = '- **反复退会员不是无限可用。';
-    const fullText = `${prefix}**有人第二次就被拒。`;
+    const prefix = '- **反复点击按钮不会重复提交。';
+    const fullText = `${prefix}**第二次点击会被忽略。`;
     const { container, rerender } = render(
       <StreamingMarkdownContent text={prefix} reinterpretStrategy={{ mode: 'fixed', hz: 3 }} />,
     );
@@ -47,11 +47,11 @@ describe('MarkdownContent CJK emphasis', () => {
     act(() => vi.advanceTimersByTime(334));
     rerender(<StreamingMarkdownContent text={fullText} />);
     act(() => vi.advanceTimersByTime(334));
-    expect(container.querySelector('li > strong')?.textContent).toBe('反复退会员不是无限可用。');
-    expect(container.textContent?.trim()).toBe('反复退会员不是无限可用。有人第二次就被拒。');
+    expect(container.querySelector('li > strong')?.textContent).toBe('反复点击按钮不会重复提交。');
+    expect(container.textContent?.trim()).toBe('反复点击按钮不会重复提交。第二次点击会被忽略。');
 
     rerender(<MarkdownContent text={fullText} />);
-    expect(container.querySelector('li > strong')?.textContent).toBe('反复退会员不是无限可用。');
-    expect(container.textContent?.trim()).toBe('反复退会员不是无限可用。有人第二次就被拒。');
+    expect(container.querySelector('li > strong')?.textContent).toBe('反复点击按钮不会重复提交。');
+    expect(container.textContent?.trim()).toBe('反复点击按钮不会重复提交。第二次点击会被忽略。');
   });
 });

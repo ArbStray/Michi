@@ -1,6 +1,6 @@
 import { expect, test, type Browser, type CDPSession, type Page } from '@playwright/test';
 import { installMockApi } from '../fixtures/mockApi';
-import { openThreadFromSidebar } from '../fixtures/shell';
+import { openThreadFromSidebar, shownPhoneDrawer } from '../fixtures/shell';
 
 // Back on a phone: a swipe right from the left screen edge, the system Back
 // (the browser history) and the topbar's ‹ all step one stack. The swipe
@@ -43,7 +43,7 @@ async function boot(page: Page) {
   // Picked in the drawer: a root, with nothing to go back to.
   await openThreadFromSidebar(page, 'Root note');
   await expect(page.locator('.mobile-pane-title')).toHaveText('Root note');
-  await expect(page.locator('aside.terminal-sidebar')).toHaveCount(0);
+  await expect(shownPhoneDrawer(page)).toHaveCount(0);
 }
 
 /** Raw touch input: a finger that goes down, moves in 16ms steps and lifts. */
@@ -63,7 +63,8 @@ function finger(cdp: CDPSession, page: Page) {
   };
 }
 
-const drawer = (page: Page) => page.locator('aside.terminal-sidebar');
+// Open or on its way out; a closed drawer is parked, not removed.
+const drawer = (page: Page) => shownPhoneDrawer(page);
 const left = async (page: Page, selector: string) => page.locator(selector).first().evaluate((el) => Math.round(el.getBoundingClientRect().left));
 
 test('the drawer follows a swipe from the left edge, settles back when released short, and closes with a swipe left', async ({ browser, baseURL }) => {

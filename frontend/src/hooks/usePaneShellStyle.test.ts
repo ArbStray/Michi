@@ -4,7 +4,7 @@ import { paneRecedeOpacity, paneSurface, usePaneShellStyle } from './usePaneShel
 
 // --- Mocks ---
 
-const mockPrefs = { paneRules: true, focusDim: 40 };
+const mockPrefs = { focusDim: 40 };
 vi.mock('../state/prefs', () => ({
   usePrefs: () => ({ prefs: mockPrefs }),
 }));
@@ -40,7 +40,6 @@ describe('paneSurface', () => {
 describe('usePaneShellStyle', () => {
   beforeEach(() => {
     mockFocusedPane = null;
-    mockPrefs.paneRules = true;
     mockPrefs.focusDim = 40;
   });
 
@@ -60,6 +59,12 @@ describe('usePaneShellStyle', () => {
     // The recede sits on a negative rung, so the pane must be its stacking context.
     expect(style.isolation).toBe('isolate');
     expect(style.position).toBe('relative');
+  });
+
+  it('draws no divider: panes stand apart by the strip gap', () => {
+    const { style } = renderHook(() => usePaneShellStyle('node-1')).result.current;
+    expect(style.borderRight).toBeUndefined();
+    expect(style.border).toBe('var(--term-pane-border, none)');
   });
 
   it('keeps the root style when focus moves, so only the recede restyles', () => {

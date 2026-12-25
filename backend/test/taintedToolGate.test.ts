@@ -40,6 +40,7 @@ import { McpSlotRegistry, buildMcpServerForSlot, type McpSlot } from '../src/ser
 import { getTurnTrust, recordCompanionTaint, recordUntrustedSource } from '../src/services/turnTrust';
 import { clearAllSessions } from '../src/agents/sessionRegistry';
 import { noteMichiStartedTurn } from '../src/services/turnGuard';
+import { writeNodePermissionMode } from '../src/services/chatPermissions';
 import { registerLiveSession } from './helpers/liveSession';
 import { startWorkflowStep } from './helpers/workflowSteps';
 
@@ -180,6 +181,21 @@ describe('a Michi tool from a guarded turn (D23, D19)', () => {
     assert.deepEqual([spawned, asked.length], [4, 4]);
   });
 
+  test('in Trust or YOLO Michi\'s work starts branches and Runs without a question, a writing workflow step\'s too', async () => {
+    for (const mode of ['trust', 'yolo'] as const) {
+      writeNodePermissionMode(CHAT, mode);
+      nextTurn();
+      michiWork();
+      assert.match((await call(slot(), 'spawn_branches', BRANCH)).text, /Spawned 1 branch/);
+      for (const name of ['spawn_agent', 'send_agent_input']) assert.deepEqual(taintedMichiToolGate(CHAT, name), { kind: 'run' }, `${mode} ${name}`);
+    }
+    assert.deepEqual([spawned, asked.length], [2, 0]);
+    startWorkflowStep(CHAT, WS, { access: 'write', autonomy: 'yolo' });
+    assert.deepEqual(taintedMichiToolGate(CHAT, 'spawn_agent'), { kind: 'run' });
+    startWorkflowStep(CHAT, WS, { access: 'write', autonomy: 'ask' });
+    assert.equal(taintedMichiToolGate(CHAT, 'spawn_agent').kind, 'ask');
+  });
+
   test('with no channel to ask through it is refused, and the agent is told to ask the user in chat', async () => {
     michiWork();
     const refused = await call(slot({ onAskUser: undefined }), 'spawn_branches', BRANCH);
@@ -259,6 +275,35 @@ describe('a Michi tool from a guarded turn (D23, D19)', () => {
     assert.equal(new ChatApprovalState().accept('allow_once', chatOwner(CHAT), 'spawn_branches'), true);
     await call(slot(), 'spawn_branches', BRANCH);
     assert.equal(asked.length, 0);
+  });
+
+  test('a card a tool puts up gets the call\'s signal, so it closes when the call ends', async () => {
+    const signals: Array<AbortSignal | undefined> = [];
+    const target = slot({ onAskUser: async (_questions: Question[], signal?: AbortSignal) => { signals.push(signal); return null; } });
+    const tools = (buildMcpServerForSlot(target) as any)._registeredTools as Registered;
+    const signal = new AbortController().signal;
+    const cards: Array<[string, unknown]> = [
+      ['ask_user', { questions: [{ question: 'Which?', options: [{ label: 'A' }, { label: 'B' }], multiSelect: false }] }],
+      ['update_user_instructions', { instructions: 'Reply in short sentences.' }],
+      ['spawn_branches', BRANCH],
+    ];
+    for (const [name, args] of cards) {
+      if (name === 'spawn_branches') michiWork();
+      const result = await tools[name]!.handler(args, { signal });
+      assert.equal(signals.length, 1, `${name} asks: ${result.content[0]?.text}`);
+      assert.equal(signals.pop(), signal, name);
+    }
+    const source = fs.readFileSync(path.join(__dirname, '../src/services/mcpServer.ts'), 'utf8');
+    assert.equal(source.match(/\(slot\.onAskUser[,)]/g), null, 'a tool asks through callAskUser, never the slot\'s channel itself');
+  });
+
+  test('an answer that arrives with the end of its call does not run the tool', async () => {
+    michiWork();
+    const stop = new AbortController();
+    const target = slot({ onAskUser: async (questions: Question[]) => { stop.abort(); return { [questions[0]!.question]: 'Run it' }; } });
+    const tools = (buildMcpServerForSlot(target) as any)._registeredTools as Registered;
+    await tools.spawn_branches!.handler(BRANCH, { signal: stop.signal });
+    assert.equal(spawned, 0);
   });
 
   test('send_to_thread is not gated: its message carries the turn\'s outside content to the turn it starts', async () => {

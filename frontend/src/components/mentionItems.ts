@@ -167,7 +167,7 @@ export function buildAtMentionItems(
         const title = nodeMentionLabel(node);
         if (q && !title.toLowerCase().includes(q) && !treeTitle.toLowerCase().includes(q)) continue;
         const msgCount = mentionMessageCount(node);
-        const updatedAt = node.lastAssistantAt ?? node.messages[node.messages.length - 1]?.createdAt;
+        const updatedAt = node.lastAssistantAt ?? node.messages[node.messages.length - 1]?.createdAt ?? node.releasedLastMessageAt;
         const messageCount = `${msgCount} message${msgCount !== 1 ? 's' : ''}`;
         items.push({
           id: `node-${node.nodeId}`,

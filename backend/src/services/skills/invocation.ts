@@ -75,7 +75,7 @@ function templateSkillBody(name: string, otherArgs: string): string {
       + ' take them from this conversation, leaving out one it does not give. When the request names other models or limits for this run, pass'
       + ' them as run_workflow\'s agents and limits.',
     ...(otherArgs ? [`Its other arguments: ${otherArgs}. Pass one in args only when the request sets it for this run.`] : []),
-    'Do not start it yourself: a recipe the user trusted starts on its own, any other waits on its card for the user. If you have no run_workflow tool here, say so in one sentence.',
+    'The result says whether it started or waits for Start. Tell the user and end your turn; the result comes back when it ends. If you have no run_workflow tool here, say so in one sentence.',
   ].join('\n');
 }
 

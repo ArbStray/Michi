@@ -43,7 +43,8 @@ test('Pi reads a deep mixed-runtime ancestor chain as finite read-only history',
   const session = await runtime.newSession({ sessionId: 'child', parentChatId: 'ancestor-399', cwd: '/tmp', ownerUserId: 'user-a' });
   assert(session instanceof PiSession);
   assert.equal((runtime as any).sessions.size, 1, 'history loading creates no hidden live Pi sessions');
-  assert.equal(reads(), 400, 'each ancestor is read once without recursive runtime construction');
+  // Once to load the chain and once to cut its history, plus the chain's own start: nothing recursive.
+  assert.equal(reads(), 2 * 400 + 1, 'each ancestor is read twice without recursive runtime construction');
   const parent = getSession('ancestor-0');
   assert.equal(parent?.runtimeId, 'stub');
   await assert.rejects(async () => { for await (const event of parent!.send('must never run')) void event; }, /read-only/);
@@ -61,7 +62,7 @@ test('Pi ancestor cycles terminate without constructing recursive live sessions'
     ['a', { parent_node_id: 'b' }], ['b', { parent_node_id: 'a' }],
   ]));
   await runtime.newSession({ sessionId: 'child', parentChatId: 'a', cwd: '/tmp' });
-  assert.equal(reads(), 2);
+  assert.equal(reads(), 2 * 2 + 1);
   assert.equal((runtime as any).sessions.size, 1);
 });
 

@@ -14,7 +14,9 @@ import './companion.css';
  * every area. It shows as soon as there is a conversation (`/assistant`),
  * without waiting for the Companion snapshot (§1.3); the badge counts what
  * needs the user and is new plus the agent's messages since they last
- * looked, and goes without while there is no snapshot.
+ * looked, and goes without while there is no snapshot. Only the phone layout
+ * draws the badge (companion.css, owner 2026-12-23): the desktop's button
+ * shows no number and no dot, and its accessible name still says the count.
  * Nothing shows when this backend has no assistant,
  * or while the agent is off (Q29): Settings › <name> turns it on, and the
  * button is back at once.

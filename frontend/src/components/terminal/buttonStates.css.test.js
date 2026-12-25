@@ -9,7 +9,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const css = (path) => readFileSync(join(here, path), 'utf8');
 /** The declarations of the first rule whose selector is exactly `selector`. */
 function rule(sheet, selector) {
-  const escaped = selector.replace(/[.():-]/g, '\\$&');
+  const escaped = selector.replace(/[.():[\]-]/g, '\\$&');
   const body = new RegExp(`(?:^|\\n)\\s*${escaped} \\{([^}]*)\\}`).exec(sheet)?.[1];
   if (body === undefined) throw new Error(`no ${selector} rule`);
   return body.trim();
@@ -53,23 +53,73 @@ describe('button states', () => {
     expect(css('spaces/pageChanges.css')).not.toContain('.page-change-card .page-change-primary');
   });
 
-  it('paints the primary Button and Send from the accent button tokens, which read with any picked accent', () => {
-    // tokens.ts accentButtonFor derives them; the bare accent under the surface's ink misses 4.5:1 with most picked hues.
+  it('paints the primary Button and Send from the primary button tokens: the text colour under the page colour', () => {
+    // Owner 2026-12-23: the primary button no longer wears the accent. tokens.ts primaryButtonFor works the pair out per palette.
     const index = css('../../index.css');
     const primary = /\.ui-btn--primary,\n\.t-action-btn\.is-primary \{([^}]*)\}/.exec(index)?.[1] ?? '';
-    expect(primary).toContain('background-color: var(--term-accent-btn-bg);');
-    expect(primary).toContain('color: var(--term-accent-btn-fg);');
+    expect(primary.trim()).toBe('background-color: var(--term-primary-btn-bg);\n  color: var(--term-primary-btn-fg);');
     // The Button and Send share each rule: both selectors, so neither can drop out of one.
     const able = ":not\\(:disabled, \\[aria-disabled='true'\\]\\)";
     const hovered = new RegExp(`\\.ui-btn--primary:hover${able},\\n\\s*\\.t-action-btn\\.is-primary:hover \\{([^}]*)\\}`).exec(index)?.[1];
     const pressed = new RegExp(`\\.ui-btn--primary${able}:active,\\n\\.t-action-btn\\.is-primary${able}:active \\{([^}]*)\\}`).exec(index)?.[1];
-    for (const fill of [hovered, pressed]) expect(fill?.trim()).toBe('background-color: var(--term-accent-btn-hover);');
+    for (const fill of [hovered, pressed]) expect(fill?.trim()).toBe('background-color: var(--term-primary-btn-hover);');
+    // Outside the shell the same rule holds through the fallbacks.
+    expect(index).toContain('--term-primary-btn-bg: var(--term-fg);');
+    expect(index).toContain('--term-primary-btn-fg: var(--term-bg);');
     // Stop is the same plate with the Stop pair (running's on White and Black, tokens.ts stopButtonFor).
     expect(rule(index, '.t-action-btn.is-primary.is-stop')).toBe('background-color: var(--term-stop-btn-bg);\n  color: var(--term-stop-btn-fg);');
     expect(rule(index, '.t-action-btn.is-primary.is-stop:hover')).toBe('background-color: var(--term-stop-btn-hover);');
-    // Settings' preview of Send wears the same recipe, so the preview shows the ink a picked accent gets.
-    expect(rule(css('pages/Settings.css'), '.appearance-preview__send')).toMatch(
-      /background: var\(--term-accent-btn-bg\); color: var\(--term-accent-btn-fg\);/,
+    // The filled danger button keeps its own pair.
+    expect(rule(index, ".ui-btn--primary[data-danger='true']")).toContain('background: var(--term-danger-btn-bg);');
+  });
+
+  it('draws the primary buttons that are not the Button primitive from the same tokens', () => {
+    // A page suggestion's Apply, a note's Send and Settings' preview of Send: a copy that kept the accent would be a second primary button.
+    const changes = css('spaces/pageChanges.css');
+    expect(rule(changes, '.page-change-prop__actions > .page-change-primary')).toBe(
+      'border-color: var(--term-primary-btn-bg); background: var(--term-primary-btn-bg); color: var(--term-primary-btn-fg);',
     );
+    expect(rule(changes, '.page-change-prop__actions > .page-change-primary:hover:not(:disabled)')).toBe('background: var(--term-primary-btn-hover);');
+    expect(rule(css('pageview/pageview.css'), '.pv-field[data-has] .pv-field__send:not(:disabled)')).toBe(
+      'background: var(--term-primary-btn-bg); color: var(--term-primary-btn-fg);',
+    );
+    expect(rule(css('pages/Settings.css'), '.appearance-preview__send')).toMatch(
+      /background: var\(--term-primary-btn-bg\); color: var\(--term-primary-btn-fg\);/,
+    );
+  });
+
+  it('keeps the accent button on the phone layout: its condition restores the accent pair for the primary Button and Send', () => {
+    // Owner 2026-12-23: desktop only, until the phone is decided. The condition is the phone layout's own
+    // (mobile.css, hooks/usePhoneLayout.ts), so nothing between a phone and the desktop is left without a rule.
+    const PHONE = '@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {';
+    expect(css('mobile.css')).toContain(`\n${PHONE}\n`);
+    const index = css('../../index.css');
+    const restored = [...index.matchAll(/\n(@media [^{]+\{)\n([^{}]+)\{([^{}]*)\}\n\}/g)]
+      .filter(([, , , body]) => body.includes('--term-primary-btn-bg:'));
+    // One rule, and it sits under the phone condition.
+    expect(restored).toHaveLength(1);
+    const [, condition, selectors, body] = restored[0];
+    expect(condition).toBe(PHONE);
+    const restoredFor = selectors.split(',').map((selector) => selector.trim());
+    for (const selector of ['.ui-btn--primary', '.t-action-btn.is-primary']) expect(restoredFor).toContain(selector);
+    // The three copies above read the same tokens, so they are restored with it.
+    for (const selector of ['.page-change-primary', '.pv-field__send', '.appearance-preview__send']) expect(restoredFor).toContain(selector);
+    expect(body.trim().split(/\s*\n\s*/)).toEqual([
+      '--term-primary-btn-bg: var(--term-accent-btn-bg);',
+      '--term-primary-btn-fg: var(--term-accent-btn-fg);',
+      '--term-primary-btn-hover: var(--term-accent-btn-hover);',
+    ]);
+    // Nothing else sets them in a sheet: the per-palette values come from tokens.ts, the fallbacks from :root.
+    const elsewhere = [...index.matchAll(/--term-primary-btn-(?:bg|fg|hover):/g)];
+    expect(elsewhere).toHaveLength(6);
+  });
+
+  it('rests the top bar\'s Michi brand at full ink and gives it the sidebar toggle\'s hover ground and pressed step', () => {
+    const index = css('../../index.css');
+    // Owner 2026-12-23: the name rests at opacity 1, so hover lifts a ground instead of brightening it.
+    expect(rule(index, '.topbar-brand')).not.toContain('opacity');
+    expect(rule(index, '.topbar-brand:hover')).toBe(rule(index, '.t-sidebar-toggle:hover').split('\n')[0].trim());
+    expect(index).toMatch(/@media \(hover: hover\) \{[^@]*\.topbar-brand:hover \{/);
+    expect(index).toMatch(/\.t-sidebar-toggle:active,\s*\.topbar-brand:active \{/);
   });
 });

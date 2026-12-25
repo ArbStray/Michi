@@ -71,7 +71,7 @@ describe('a Today row leaving and coming back', () => {
     render(<List initial={[pipe, cr]} />);
     const hit = rowOf('cmi-pipe')!.querySelector('.companion-hit')!;
     act(() => { fireEvent.keyDown(hit, { key: 'd' }); });
-    expect(mocks.act).toHaveBeenCalledWith('cmi-pipe', { action: 'dismiss' });
+    expect(mocks.act).toHaveBeenCalledWith('cmi-pipe', { action: 'dismiss', version: pipe.version });
     const ghost = rowOf('cmi-pipe');
     expect(ghost, 'the row is still there as a ghost').not.toBeNull();
     expect(ghost!.hasAttribute('data-leaving')).toBe(true);

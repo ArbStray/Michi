@@ -1,7 +1,7 @@
 /** /compare: ask several models, through the multi-model plan card. */
 export const COMPARE_SKILL = `---
 name: compare
-description: Ask several models the same question, then write one synthesis. The agent first works out what to compare, then proposes a plan you start.
+description: Ask several models the same question, then write one synthesis. The agent first works out what to compare, then starts the workflow unless approval is required.
 argument-hint: <question>
 disable-model-invocation: true
 ---
@@ -14,7 +14,6 @@ Then call list_ready_models with purpose "compare" and propose_multi_model_plan.
 question, give every branch the same self-contained prompt, and use Fork when a branch needs
 this conversation, Fresh otherwise. Each branch can write files, run commands and publish under
 this chat’s permissions. For file deliverables, ask each branch to include its absolute paths or
-published links in its answer. A read-only synthesis step compares the answers; when that synthesis arrives in this chat, present it as it is. Do not start
-the plan: the user starts it from its card.
+published links in its answer. A read-only synthesis step compares the answers; when that synthesis arrives in this chat, present it as it is. The tool result says whether the branches started or wait for Start on the plan card. End your turn after calling it.
 If you have no propose_multi_model_plan tool here, say so in one sentence.
 `;

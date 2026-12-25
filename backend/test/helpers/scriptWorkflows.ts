@@ -128,6 +128,7 @@ export function makeService(steps: FakeSteps, options: {
   activeCallerTurnId?: ScriptWorkflowServiceDeps['activeCallerTurnId'];
   readyModels?: ScriptWorkflowServiceDeps['readyModels'];
   permissionOf?: ScriptWorkflowServiceDeps['permissionOf'];
+  approvalFor?: ScriptWorkflowServiceDeps['approvalFor'];
 } = {}): {
   service: ScriptWorkflowService;
   hub: WorkflowRunHub;
@@ -150,6 +151,7 @@ export function makeService(steps: FakeSteps, options: {
     ...(options.endWake ? { endWake: { owe: () => {}, ready: () => {}, reopened: () => () => {}, ...options.endWake } } : {}),
     ...(options.roleLabels ? { roleLabels: options.roleLabels } : {}),
     ...(options.readyModels ? { readyModels: options.readyModels } : {}),
+    ...(options.approvalFor ? { approvalFor: options.approvalFor } : {}),
     ...(options.permissionOf ? { permissionOf: options.permissionOf } : {}),
   });
   return { service, hub };

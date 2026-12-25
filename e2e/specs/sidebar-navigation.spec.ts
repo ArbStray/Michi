@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { installMockApi } from '../fixtures/mockApi';
+import { shownPhoneDrawer } from '../fixtures/shell';
 
 async function bootNavigation(page: Page, sidebarView: 'activity' | 'structure', unread = false, manyBranches = false) {
   await installMockApi(page, { custom: async route => {
@@ -84,12 +85,12 @@ for (const phone of [false, true]) {
     await expect.poll(bucket).toBe('Unread');
     await sidebar.locator('[data-sidebar-row="other"]').click();
     await expect(page.locator('.terminal-dashboard > [data-node-id="other"]')).toBeVisible();
-    if (phone) await expect(sidebar).toHaveCount(0);
+    if (phone) await expect(shownPhoneDrawer(page)).toHaveCount(0);
     await openDrawer();
     await expect.poll(bucket).toBe('Unread');
     await sidebar.locator('[data-sidebar-row="root"]').click();
     await expect(page.locator('.terminal-dashboard > [data-node-id="root"]')).toBeVisible();
-    if (phone) await expect(sidebar).toHaveCount(0);
+    if (phone) await expect(shownPhoneDrawer(page)).toHaveCount(0);
     await openDrawer();
     await expect.poll(bucket).toBe('Earlier');
   });
@@ -101,10 +102,10 @@ for (const view of ['activity', 'structure'] as const) {
     await bootNavigation(page, view, false, true);
     const sidebar = page.locator('.terminal-sidebar');
     const root = sidebar.locator('[data-sidebar-row="root"]');
-    // Recent names the workspace and the result under the title; By workspace's header already names it.
+    // Recent names the workspace under the title, and no summary (owner 2026-12-21); By workspace's header already names it.
     if (view === 'activity') {
-      await expect(root.locator('[data-row-workspace]')).toHaveText('Navigation workspace·Sidebar result。');
-      await expect(root).toHaveAttribute('aria-description', 'Sidebar result。');
+      await expect(root.locator('[data-row-workspace]')).toHaveText('Navigation workspace');
+      await expect(root).not.toHaveAttribute('aria-description', /.*/);
     } else {
       await expect(root.locator('[data-row-workspace]')).toHaveCount(0);
     }
@@ -143,10 +144,10 @@ for (const view of ['activity', 'structure'] as const) {
     await expect(panes).toHaveCount(1);
     await expect(panes.first()).toHaveAttribute('data-node-id', 'other');
 
-    // By project's Projects header links to the Workspaces page; Recent has no
-    // such header, so there it is ⌘O.
-    if (view === 'structure') await sidebar.getByRole('button', { name: 'All 1 workspaces', exact: true }).click();
-    else await page.keyboard.press('ControlOrMeta+O');
+    // The desktop sidebar has no "All N ›" in either view (owner 2026-12-22):
+    // the Workspaces page is ⌘O.
+    await expect(sidebar.getByRole('button', { name: /^All \d+ workspaces$/ })).toHaveCount(0);
+    await page.keyboard.press('ControlOrMeta+O');
     await page.locator('.terminal-content-col').getByText('Navigation workspace', { exact: true }).first().click();
     await page.locator('.terminal-content-col').getByText('root conversation', { exact: true }).first().click();
     await expect(panes).toHaveCount(2);

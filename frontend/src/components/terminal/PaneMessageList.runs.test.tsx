@@ -44,6 +44,30 @@ describe('PaneMessageList reply runs', () => {
     expect(container.querySelector('[data-msg-id="a3"]')!.hasAttribute('data-run-end')).toBe(false);
   });
 
+  // The actions show by index.css's [data-run-hovered], under a fine pointer.
+  it('marks the last part of a run while an earlier part of it is hovered', () => {
+    const { container } = render(list([
+      message('u1', 'user', 'Go'),
+      message('a1', 'assistant', 'One.'), message('a2', 'assistant', 'Two.'), message('a3', 'assistant', 'Three.'),
+      message('u2', 'user', 'Again'),
+      message('b1', 'assistant', 'Four.'), message('b2', 'assistant', 'Five.'),
+    ]));
+    const frame = (id: string) => container.querySelector(`[data-msg-id="${id}"]`)!;
+    const marked = () => [...container.querySelectorAll('[data-run-hovered]')].map((el) => el.getAttribute('data-msg-id'));
+    fireEvent.mouseEnter(frame('a1'));
+    expect(marked()).toEqual(['a3']);
+    fireEvent.mouseLeave(frame('a1'));
+    fireEvent.mouseEnter(frame('a2'));
+    expect(marked()).toEqual(['a3']);
+    fireEvent.mouseLeave(frame('a2'));
+    expect(marked()).toEqual([]);
+    fireEvent.mouseEnter(frame('b1'));
+    expect(marked()).toEqual(['b2']);
+    fireEvent.mouseLeave(frame('b1'));
+    for (const id of ['u1', 'a3', 'b2']) fireEvent.mouseEnter(frame(id));
+    expect(marked()).toEqual([]);
+  });
+
   it('copies the whole run from its last part', () => {
     const writeText = vi.fn(() => Promise.resolve());
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });

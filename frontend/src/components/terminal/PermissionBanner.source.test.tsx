@@ -1,12 +1,41 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import PermissionBanner from './PermissionBanner';
 
+const layout = vi.hoisted(() => ({ phone: false }));
+vi.mock('../../hooks/usePhoneLayout', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../hooks/usePhoneLayout')>()),
+  usePhoneLayout: () => layout.phone,
+}));
+afterEach(() => { layout.phone = false; });
+const labels = () => screen.getAllByRole('button').map((button) => button.textContent);
+
 describe('PermissionBanner source label', () => {
+  it('on the desktop draws Allow once as the one primary, Deny beside it, and the lasting choices as small words (owner 2026-12-23)', () => {
+    render(<PermissionBanner permission={{ title: 'Bash', options: [
+      { optionId: 'deny', kind: 'reject_once', name: 'Deny' },
+      { optionId: 'once', kind: 'allow_once', name: 'Allow once' },
+      { optionId: 'always', kind: 'allow_always', name: 'Always' },
+      { optionId: 'trust', kind: 'allow_session', name: 'Trust' },
+    ] }} onRespond={vi.fn()} />);
+    expect(labels()).toEqual(['Allow once', 'Deny', 'Always allow this tool in this chat', 'Trust all tools for this session']);
+    // Allow once comes first now, and still nothing takes focus by itself (UX-AG-02).
+    expect(document.activeElement).toBe(document.body);
+    const [once, deny, always, trust] = screen.getAllByRole('button');
+    expect(once.className).toContain('ui-btn--primary');
+    expect(deny.className).not.toContain('ui-btn--primary');
+    expect([always, trust].every((button) => button.classList.contains('t-permission-decision--lasting') && button.classList.contains('ui-btn--ghost'))).toBe(true);
+    // Always allow names its reach, so its line goes; Trust keeps its own.
+    expect(screen.queryByText('Always allow covers this tool in this chat only.')).toBeNull();
+    expect(always.hasAttribute('aria-describedby')).toBe(false);
+    expect(trust.getAttribute('aria-describedby')).toBe(screen.getByText('Trust covers all tools until this session is recreated or its permissions change.').id);
+  });
+
   it.each([
     ['allow_always', 'Always allow covers this tool in this chat only.'],
     ['allow_session', 'Trust covers all tools until this session is recreated or its permissions change.'],
-  ] as const)('explains %s before its buttons', (kind, note) => {
+  ] as const)('on the phone explains %s before its buttons', (kind, note) => {
+    layout.phone = true;
     render(<PermissionBanner permission={{ title: 'Bash', options: [
       { optionId: 'deny', kind: 'reject_once', name: 'Deny' },
       { optionId: 'allow', kind, name: 'Allow' },
@@ -31,7 +60,8 @@ describe('PermissionBanner source label', () => {
     expect(note.compareDocumentPosition(screen.getAllByRole('button')[0]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it('gives Always and Trust separate notes when both choices are offered', () => {
+  it('on the phone gives Always and Trust separate notes when both choices are offered', () => {
+    layout.phone = true;
     render(<PermissionBanner permission={{ title: 'Bash', options: [
       { optionId: 'always', kind: 'allow_always', name: 'Always' },
       { optionId: 'trust', kind: 'allow_session', name: 'Trust' },
@@ -72,7 +102,7 @@ describe('PermissionBanner source label', () => {
       { optionId: 'tool', kind: 'allow_always', name: 'Always allow this tool' },
       { optionId: 'session', kind: 'allow_session', name: 'Trust all tools for this session' },
     ] }} onRespond={onRespond} />);
-    for (const [name, id] of [['Deny', 'deny'], ['Allow once', 'once'], ['Always allow this tool', 'tool'], ['Trust all tools for this session', 'session']]) {
+    for (const [name, id] of [['Deny', 'deny'], ['Allow once', 'once'], ['Always allow this tool in this chat', 'tool'], ['Trust all tools for this session', 'session']]) {
       fireEvent.click(screen.getByRole('button', { name }));
       expect(onRespond).toHaveBeenLastCalledWith(id);
     }
@@ -89,7 +119,7 @@ describe('PermissionBanner source label', () => {
       { optionId: 'tool', kind: 'allow_always', name: 'Always allow this tool', disabled: true },
     ] }} onRespond={onRespond} />);
     expect((screen.getByRole('button', { name: /^Always allow this tool/ }) as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: 'Always allow this tool' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Always allow this tool in this chat' }));
     expect(onRespond).not.toHaveBeenCalled();
   });
   it('names the answers of Michi\'s own prompts (Pi\'s follow-up approval), and keeps a runtime\'s by kind', () => {
@@ -99,7 +129,7 @@ describe('PermissionBanner source label', () => {
       { optionId: 'allow_once', kind: 'allow_once', name: 'Send' },
       { optionId: 'allow_always', kind: 'allow_always', name: 'Send, and stop asking for this conversation' },
     ] }} onRespond={onRespond} />);
-    expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(["Don't send", 'Send', 'Send, and stop asking for this conversation']);
+    expect(labels()).toEqual(['Send', "Don't send", 'Send, and stop asking for this conversation']);
     fireEvent.click(screen.getByRole('button', { name: 'Send, and stop asking for this conversation' }));
     expect(onRespond).toHaveBeenLastCalledWith('allow_always');
     unmount();
@@ -109,7 +139,7 @@ describe('PermissionBanner source label', () => {
       { optionId: 'reject_once', kind: 'reject_once', name: 'Deny' },
       { optionId: 'allow_once', kind: 'allow_once', name: 'Allow once' },
     ] }} onRespond={vi.fn()} />);
-    expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(['Deny', 'Allow once']);
+    expect(labels()).toEqual(['Allow once', 'Deny']);
     ordinary.unmount();
 
     // A runtime's own names stay by kind.
@@ -117,7 +147,18 @@ describe('PermissionBanner source label', () => {
       { optionId: 'no', kind: 'reject_once', name: 'No, and tell Codex what to do differently' },
       { optionId: 'yes', kind: 'allow_once', name: 'Yes' },
     ] }} onRespond={vi.fn()} />);
-    expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(['Deny', 'Allow once']);
+    expect(labels()).toEqual(['Allow once', 'Deny']);
+  });
+
+  it('keeps the phone\'s order and words: the declines, then the allows, all alike', () => {
+    layout.phone = true;
+    render(<PermissionBanner permission={{ requestId: 8, title: 'shell', options: [
+      { optionId: 'once', kind: 'allow_once', name: 'Allow once' },
+      { optionId: 'deny', kind: 'reject_once', name: 'Deny' },
+      { optionId: 'tool', kind: 'allow_always', name: 'Always allow this tool' },
+    ] }} onRespond={vi.fn()} />);
+    expect(labels()).toEqual(['Deny', 'Allow once', 'Always allow this tool']);
+    expect(screen.getAllByRole('button').every((button) => button.classList.contains('t-permission-choice') && !button.className.includes('ui-btn--primary'))).toBe(true);
   });
 
   it('renders Codex approval source', () => {

@@ -2,11 +2,13 @@ import type React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, act, cleanup, waitFor, within } from '@testing-library/react';
 import WorkspaceTree from './WorkspaceTree';
-import { SIDEBAR_ROW_GEOM } from './sidebarRowStyle';
+import { sidebarRowGeom } from './sidebarRowStyle';
 import { ChatProvider, useChatActions, useChatProjects } from '../../state/chatStore';
 import { PrefsProvider } from '../../state/prefs';
 import type { ChatNodeState, Project } from '../../state/chatTypes';
 import * as api from '../../services/api';
+import { receiveServerAttentionFrame, resetServerAttentionStore } from '../../services/serverAttentionStore';
+import { PhoneDrawerCloseContext, PhoneDrawerOpensContext } from './sidebar/phoneDrawer';
 
 // Stub the API surface so workspacePersistence falls back to localStorage seed
 // instead of populating from a real backend (which the dev machine would hit).
@@ -28,6 +30,7 @@ if (typeof CSS === 'undefined') (globalThis as { CSS?: unknown }).CSS = {};
 if (!CSS.escape) CSS.escape = (value: string) => value;
 
 beforeEach(() => {
+  Element.prototype.scrollIntoView = vi.fn() as unknown as typeof Element.prototype.scrollIntoView;
   cleanup();
   localStorage.clear();
 });
@@ -108,9 +111,14 @@ function renderTree() {
 }
 
 
-/** Where a row's title starts, from the sidebar edge: the row box sits
- *  SIDEBAR_ROW_GEOM.inset in, and its left padding carries the indent. */
-const titleX = (el: HTMLElement) => SIDEBAR_ROW_GEOM.inset + parseFloat(el.style.paddingLeft);
+/** Where a row's title starts, from the sidebar edge: the row box starts
+ *  the geometry's inset in, less what it bleeds on the left, and its left
+ *  padding carries the rest. */
+const titleXIn = (phoneDrawer: boolean) => (el: HTMLElement) => {
+  const geom = sidebarRowGeom(phoneDrawer);
+  return geom.inset - geom.bleedLeft + parseFloat(el.style.paddingLeft);
+};
+const titleX = titleXIn(false);
 
 describe('WorkspaceTree', () => {
   it('closes a branch menu on a second press of its ⋯', async () => {
@@ -145,9 +153,21 @@ describe('WorkspaceTree', () => {
 
     const row = (nodeId: string) =>
       document.querySelector<HTMLElement>(`[data-sidebar-row="${nodeId}"]`)!;
-    expect(titleX(row('childA'))).toBe(51);
-    expect(titleX(row('second'))).toBe(51);
-    expect(titleX(row('grand'))).toBe(71);
+    // Every label on the one spine (owner 2026-12-23): the workspace's name and its thread at 12, a branch 14 further per level.
+    expect(titleX(document.querySelector<HTMLElement>('[data-testid="workspace-row-p1"] .ws-head')!)).toBe(12);
+    expect(titleX(row('rootA'))).toBe(12);
+    expect(titleX(row('childA'))).toBe(26);
+    expect(titleX(row('second'))).toBe(26);
+    expect(titleX(row('grand'))).toBe(40);
+    // Nothing stands before the name: no folder glyph, and an open workspace's › shows on hover only.
+    const head = document.querySelector<HTMLElement>('[data-testid="workspace-row-p1"] .ws-head')!;
+    expect(head.querySelector('[data-testid="workspace-folder-icon"]')).toBeNull();
+    expect(head.style.color).toBe('var(--term-muted)');
+    expect(head.style.fontSize).toBe('var(--fs-lg)');
+    expect(head.querySelector<HTMLElement>('.ws-hover-chevron')!.style.opacity).toBe('');
+    // A folded workspace has no closed folder to say so: its › stays.
+    const folded = document.querySelector<HTMLElement>('.ws-head[aria-expanded="false"]')!;
+    expect(folded.querySelector<HTMLElement>('.ws-hover-chevron')!.style.opacity).toBe('1');
     // No connector lines: nothing bordered sits in front of a branch title.
     for (const id of ['childA', 'second', 'grand']) {
       const lines = [...row(id).querySelectorAll<HTMLElement>('[aria-hidden]')].filter(
@@ -269,6 +289,48 @@ describe('WorkspaceTree', () => {
     expect(await screen.findByText('Thread 6')).toBeTruthy();
   });
 
+  it.each([false, true])('keeps a thread that runs, waits, failed or answered you out of "Show more" (phone drawer: %s)', async (phoneDrawer) => {
+    const now = Date.now();
+    const unread = { completion_seq: 1, seen_completion_seq: 0 };
+    const columns: Record<string, Record<string, unknown>> = {
+      'cap-6': { status: 'streaming' },
+      'cap-7': { status: 'error', last_turn_id: 'turn-7', last_turn_status: 'error', last_turn_error: 'Agent exited', last_turn_completed_at: now },
+      'cap-8': unread,
+      'cap-9': { ...unread, origin: 'michi' },
+      'cap-10': { ...unread, origin: 'scheduled', origin_job_id: 'job' },
+      'cap-11': { ...unread, origin: 'michi', claimed_at: now },
+      branch: { status: 'streaming' },
+    };
+    const ids = Array.from({ length: 20 }, (_, i) => `cap-${i}`);
+    vi.mocked(api.fetchAllWorkspacesMeta).mockResolvedValueOnce([{
+      workspace: { id: 'p1', name: 'Capped workspace', created_at: 1, updated_at: 1, settings: null, active_tree_id: 't-cap-1', deleted_at: null, archived_at: null, pinned_at: null },
+      trees: ids.map((id, i) => ({ id: `t-${id}`, workspace_id: 'p1', root_node_id: id, name: null, last_active_at: now - i, created_at: 1, archived_at: null, pinned_at: null })),
+      nodes: [...ids, 'branch'].map((id, i) => ({
+        id, workspace_id: 'p1', tree_id: id === 'branch' ? 't-cap-19' : `t-${id}`, parent_node_id: id === 'branch' ? 'cap-19' : null,
+        kind: 'chat', status: 'idle', title: id, minimized: 0, spawned_by_agent: 0, created_at: i + 1, message_count: 0, ...columns[id],
+      })),
+      edges: [{ id: 'branch-cap-19-branch', workspace_id: 'p1', source_node_id: 'cap-19', target_node_id: 'branch', kind: 'branch' }],
+      messages: [],
+      contexts: [],
+    }] as never);
+    renderTreeWith({ nodes: {}, projects: [] }, { phoneDrawer });
+    try {
+      await screen.findByText('cap-0');
+      act(() => receiveServerAttentionFrame('local', 'attention_snapshot', JSON.stringify({ protocol: 'v1', notifications: [{
+        id: 'attn-1', key: 'node:cap-12', kind: 'needs_input', reason: 'question', title: 'Agent needs your input', body: 'Trip',
+        target: { type: 'node', nodeId: 'cap-12', workspaceId: 'p1' }, createdAt: now, claimedByWindowId: 'another-window', claimedAt: now,
+      }] })));
+      const rows = () => [...document.querySelectorAll('[data-sidebar-row]')].map((row) => row.getAttribute('data-sidebar-row'));
+      const first = ['cap-0', 'cap-1', 'cap-2', 'cap-3', 'cap-4'];
+      await waitFor(() => expect(rows()).toEqual([...first, 'cap-6', 'cap-7', 'cap-8', 'cap-11', 'cap-12', 'cap-19']));
+      // 9 threads are left; the click brings them all.
+      fireEvent.click(screen.getByRole('button', { name: 'Show 9 more' }));
+      expect(rows()).toHaveLength(20);
+      expect(screen.queryByRole('button', { name: /^Show \d+ more$/ })).toBeNull();
+    } finally {
+      resetServerAttentionStore();
+    }
+  });
 
   it('lists no Bot conversation, and a Bot thread takes no place among the five shown', async () => {
     // As the backend lists them: Bot rows carry bot_id (a Bot's main chat, a task session and its branch), newer than every thread.
@@ -417,9 +479,32 @@ describe('WorkspaceTree', () => {
     expect(screen.queryByText('Thread 6')).toBeNull();
   });
 
-  it('puts the way to Workspaces at the right end of the Projects header as "All N ›"', async () => {
+  it('starts the desktop list with the first workspace: no "Workspaces" label and no "All N ›"', async () => {
+    renderTreeWith(fixture(), { onOpenWorkspaces: vi.fn() });
+    const first = await screen.findByTestId('workspace-row-p1');
+    expect(screen.queryByTestId('section-label-workspaces')).toBeNull();
+    expect(screen.queryByRole('button', { name: /^All \d+ workspaces$/ })).toBeNull();
+    expect(document.querySelector('.sidebar-section-label')).toBeNull();
+    // Nothing above the first workspace in the list.
+    expect(first.closest('.sb-section-items')?.previousElementSibling).toBeNull();
+  });
+
+  it('keeps the Pinned label on the desktop, with no link, and no label over the rest', async () => {
+    const { nodes, projects } = fixture();
+    projects[0] = { ...projects[0], pinnedAt: Date.now() };
+    renderTreeWith({ nodes, projects }, { onOpenWorkspaces: vi.fn() });
+    const pinned = await screen.findByTestId('section-label-pinned');
+    expect(pinned.textContent).toBe('Pinned');
+    expect(within(pinned).queryByRole('button')).toBeNull();
+    expect(screen.queryByTestId('section-label-workspaces')).toBeNull();
+    expect([...document.querySelectorAll('.sidebar-section-label')]).toEqual([pinned]);
+    // The unpinned group follows the pinned one directly.
+    expect(pinned.nextElementSibling?.nextElementSibling?.contains(screen.getByTestId('workspace-row-p2'))).toBe(true);
+  });
+
+  it('puts the way to Workspaces at the right end of the phone drawer\'s Workspaces header as "All N ›"', async () => {
     const onOpenWorkspaces = vi.fn();
-    renderTreeWith(fixture(), { onOpenWorkspaces });
+    renderTreeWith(fixture(), { onOpenWorkspaces, phoneDrawer: true });
     const header = await screen.findByTestId('section-label-workspaces');
     expect(header.firstChild?.textContent).toBe('Workspaces');
     const all = within(header).getByRole('button', { name: 'All 2 workspaces' });
@@ -429,10 +514,10 @@ describe('WorkspaceTree', () => {
     expect(onOpenWorkspaces).toHaveBeenCalledTimes(1);
   });
 
-  it('moves "All N ›" up to the Pinned header when some workspaces are pinned', async () => {
+  it('moves the phone drawer\'s "All N ›" up to the Pinned header when some workspaces are pinned', async () => {
     const { nodes, projects } = fixture();
     projects[0] = { ...projects[0], pinnedAt: Date.now() };
-    renderTreeWith({ nodes, projects }, { onOpenWorkspaces: vi.fn() });
+    renderTreeWith({ nodes, projects }, { onOpenWorkspaces: vi.fn(), phoneDrawer: true });
     const pinned = await screen.findByTestId('section-label-pinned');
     expect(within(pinned).getByRole('button', { name: 'All 2 workspaces' })).toBeTruthy();
     expect(within(screen.getByTestId('section-label-workspaces')).queryByRole('button')).toBeNull();
@@ -455,14 +540,16 @@ describe('WorkspaceTree', () => {
     renderTreeWith({ nodes, projects });
 
     const toggle = await screen.findByRole('button', { name: 'Earlier, 2 workspaces' });
-    expect(toggle.textContent).toBe('›Earlier· 2');
+    // The word on the spine, its › after it.
+    expect(toggle.textContent).toBe('Earlier· 2›');
+    expect(titleX(toggle)).toBe(12);
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
     expect(screen.queryByText('Dusty one')).toBeNull();
     // Projects keeps the rest, active one included, in the manual order.
     const names = () => [...document.querySelectorAll('[data-testid^="workspace-row-"]')].map((row) => row.getAttribute('data-testid'));
     expect(names()).toEqual(['workspace-row-p1', 'workspace-row-p2']);
     // Earlier sits at the end of Projects.
-    expect(screen.getByTestId('section-label-workspaces').nextElementSibling?.lastElementChild?.contains(toggle)).toBe(true);
+    expect(screen.getByTestId('workspace-row-p1').closest('.sb-section-items')?.lastElementChild?.contains(toggle)).toBe(true);
 
     fireEvent.click(toggle);
     expect(toggle.getAttribute('aria-expanded')).toBe('true');
@@ -640,7 +727,6 @@ describe('WorkspaceTree collapsed workspace rail', () => {
 describe('WorkspaceTree in the phone drawer (ST-36)', () => {
   beforeEach(() => {
     sessionStorage.clear();
-    Element.prototype.scrollIntoView = vi.fn() as unknown as typeof Element.prototype.scrollIntoView;
   });
 
   const row = (nodeId: string) => document.querySelector<HTMLElement>(`[data-sidebar-row="${nodeId}"]`);
@@ -709,7 +795,10 @@ describe('WorkspaceTree in the phone drawer (ST-36)', () => {
     const branches = [...document.querySelectorAll<HTMLElement>('[data-sidebar-row]')]
       .filter((el) => ['childA', 'second', 'grand'].includes(el.dataset.sidebarRow!));
     expect(branches.map((el) => el.dataset.sidebarRow)).toEqual(['childA', 'second', 'grand']);
-    expect(branches.map(titleX)).toEqual([43, 43, 43]);
+    expect(branches.map(titleXIn(true))).toEqual([43, 43, 43]);
+    // The drawer keeps its folder glyph, and its threads sit past it.
+    expect(document.querySelector('[data-testid="workspace-folder-icon"]')).not.toBeNull();
+    expect(titleXIn(true)(row('rootA')!)).toBe(31);
     expect(row('childA')!.hasAttribute('aria-expanded')).toBe(false);
     expect(row('childA')!.querySelector('[data-card-caret]')).toBeNull();
   });
@@ -722,5 +811,60 @@ describe('WorkspaceTree in the phone drawer (ST-36)', () => {
     fireEvent.click(row('rootA')!.querySelector('[data-card-caret]')!);
     expect(row('childA')).toBeNull();
     expect(row('rootA')!.getAttribute('aria-current')).toBe('true');
+  });
+
+  // The drawer hides in the tap's own frame; the conversation, a whole
+  // transcript to render, opens once that frame is on screen.
+  it('closes the drawer on a tap and opens the conversation after the drawer is gone', async () => {
+    const { nodes, projects } = branching();
+    localStorage.setItem('michi:v1:state', JSON.stringify({ version: 2, projects, nodes, activeProjectId: 'p1' }));
+    localStorage.setItem('michi:migrated', '1');
+    const order: string[] = [];
+    const close = vi.fn(() => { order.push('close'); });
+    const onActivate = vi.fn(() => { order.push('open'); });
+    render(
+      <PrefsProvider>
+        <ChatProvider>
+          <PhoneDrawerCloseContext.Provider value={close}>
+            <WorkspaceTree phoneDrawer onActivate={onActivate} />
+          </PhoneDrawerCloseContext.Provider>
+        </ChatProvider>
+      </PrefsProvider>,
+    );
+    fireEvent.click(await screen.findByText('Other thread'));
+    expect(order).toEqual(['close']);
+    expect(row('rootB')!.hasAttribute('aria-current')).toBe(false);
+    await waitFor(() => expect(order).toEqual(['close', 'open']));
+    await waitFor(() => expect(row('rootB')!.getAttribute('aria-current')).toBe('true'));
+
+    fireEvent.click(await screen.findByText('Child of B'));
+    expect(order).toEqual(['close', 'open', 'close']);
+    await waitFor(() => expect(row('childB')!.getAttribute('aria-current')).toBe('true'));
+    expect(order).toEqual(['close', 'open', 'close', 'open']);
+  });
+
+  // The drawer stays mounted between opens: a new open, not a mount, puts the
+  // current conversation back open after its caret folded it.
+  it('opens the current conversation again on the next drawer open after its caret folded it', async () => {
+    const { nodes, projects } = branching();
+    localStorage.setItem('michi:v1:state', JSON.stringify({ version: 2, projects, nodes, activeProjectId: 'p1' }));
+    localStorage.setItem('michi:migrated', '1');
+    const tree = (opens: number) => (
+      <PrefsProvider>
+        <ChatProvider>
+          <PhoneDrawerOpensContext.Provider value={opens}>
+            <WorkspaceTree phoneDrawer />
+          </PhoneDrawerOpensContext.Provider>
+        </ChatProvider>
+      </PrefsProvider>
+    );
+    const { rerender } = render(tree(1));
+    await screen.findByText('Child of A');
+    fireEvent.click(row('rootA')!.querySelector('[data-card-caret]')!);
+    expect(row('childA')).toBeNull();
+    rerender(tree(1));
+    expect(row('childA')).toBeNull();
+    rerender(tree(2));
+    expect(await screen.findByText('Child of A')).toBeTruthy();
   });
 });

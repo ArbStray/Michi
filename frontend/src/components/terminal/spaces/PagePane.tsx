@@ -5,6 +5,7 @@ import type { Project } from '../../../state/chatTypes';
 import { useChatActions, useChatProjects, useChatNodesSnapshot } from '../../../state/chatStore';
 import { usePage, type PageApplyResult, type UsePageResult } from '../../../state/pages/usePage';
 import { revealPageSource } from '../../../state/pages/revealSource';
+import { usePageBeside } from '../../../state/pages/pageBeside';
 import { useSpaceTree } from '../../../state/pages/useSpaceTree';
 import { backendConnectionIdForWorkspace } from '../../../config/backendConnections';
 import NativePageDocument, { spaceBlockTitle, useCompanionTargeting } from './NativePageDocument';
@@ -75,11 +76,12 @@ function NativePagePane({ item, pageState, readOnlyReason }: { item: PagePaneIte
     readOnly ? 'failed' : apply(ops, revision)
   ), [apply, readOnly]);
   const changeHandlers = useMemo(() => pageChangeHandlers({ accept, dismiss, reopen, revert, redo }), [accept, dismiss, redo, reopen, revert]);
-  const onOpenPage = useCallback((pageId: string) => openNativePageRoute({
-    pageId,
-    workspaceId: item.workspaceId,
-    backendConnectionId: item.backendConnectionId,
-  }), [item.backendConnectionId, item.workspaceId]);
+  const beside = usePageBeside();
+  const onOpenPage = useCallback((pageId: string) => {
+    const route = { pageId, workspaceId: item.workspaceId, backendConnectionId: item.backendConnectionId };
+    if (beside) beside({ ...route, title: pages?.find((page) => page.id === pageId)?.title });
+    else openNativePageRoute(route);
+  }, [beside, item.backendConnectionId, item.workspaceId, pages]);
   // A database's or component's Ask is a page helper's draft: the panel opens
   // with it right here, the block as its target, with no detour to the page
   // in Pages first (DESIGN-v2 §1.2, §1.3).

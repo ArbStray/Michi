@@ -164,6 +164,7 @@ const SCENARIOS: Record<string, Step[]> = {
     { bind: binding('bind-root', { runtime_id: 'codex' }) },
     { bind: binding('bind-missing', {}) },
     { sql: "UPDATE nodes SET purged_at = 1 WHERE id = 'bind-root'" },
+    { bind: binding('bind-root', { acp_session_id: 'kiro-again', current_mode_id: 'mode-c' }) },
     { bind: binding('bind-root', { acp_session_id: 'after-purge' }) },
   ],
 };
@@ -346,10 +347,11 @@ test('graph write paths: the scenarios write what they describe', () => {
     ['tree archived tree-update-tree', 'tree created tree-update-tree', 'tree renamed tree-update-tree'],
   );
   const bind = worker.get('resume bindings')!;
-  assert.deepEqual(bind.outcomes, ['ok', 'ok', 'ok', 'ok', 'ok', 'rejected Cannot persist resume binding: node bind-missing does not exist', 'ok', 'ok']);
+  assert.deepEqual(bind.outcomes, ['ok', 'ok', 'ok', 'ok', 'ok', 'rejected Cannot persist resume binding: node bind-missing does not exist', 'ok', 'ok', 'ok']);
+  // A session that reports no mode keeps the last one of its own runtime.
   const root = bind.rows.nodes.get('bind-root')!;
   assert.deepEqual(
     { acp: root.acp_session_id, external: root.external_session_id, runtime: root.runtime_id, engine: root.runtime_engine, mode: root.current_mode_id },
-    { acp: 'after-purge', external: null, runtime: 'kiro', engine: 'v2', mode: 'mode-b' },
+    { acp: 'after-purge', external: null, runtime: 'kiro', engine: 'v2', mode: 'mode-c' },
   );
 });

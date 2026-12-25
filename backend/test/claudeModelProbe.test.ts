@@ -64,6 +64,34 @@ describe('parseClaudeInitializeModels', () => {
     assert.equal(models[0].isDefault, true);
   });
 
+  test('a default row listed first does not hide the model it points at', () => {
+    const models = parseClaudeInitializeModels({
+      models: [
+        { value: 'default', resolvedModel: 'sample-large-v2', displayName: 'Default', description: 'Use the default model (currently Sample Large)' },
+        { value: 'sample-fast-v1', resolvedModel: 'sample-fast-v1', displayName: 'Sample Fast' },
+        { value: 'sample-large-v2[1m]', resolvedModel: 'sample-large-v2', displayName: 'Sample Large (1M context)', description: 'Sample Large 2 · Newest' },
+        { value: 'sample-large-v2', resolvedModel: 'sample-large-v2', displayName: 'Sample Large', description: 'Sample Large 2 at 200K context' },
+      ],
+    });
+    assert.deepEqual(models.map((m) => [m.id, m.label, m.description, m.isDefault]), [
+      ['sample-large-v2', 'Sample Large (1M context)', 'Sample Large 2 · Newest', true],
+      ['sample-fast-v1', 'Sample Fast', undefined, undefined],
+    ]);
+  });
+
+  test('a default row with no concrete twin stays listed as the default', () => {
+    const models = parseClaudeInitializeModels({
+      models: [
+        { value: 'default', resolvedModel: 'sample-large-v2', displayName: 'Default' },
+        { value: 'sample-fast-v1', resolvedModel: 'sample-fast-v1', displayName: 'Sample Fast' },
+      ],
+    });
+    assert.deepEqual(models.map((m) => [m.id, m.label, m.isDefault]), [
+      ['sample-large-v2', 'Default', true],
+      ['sample-fast-v1', 'Sample Fast', undefined],
+    ]);
+  });
+
   test('returns [] for malformed responses', () => {
     assert.deepEqual(parseClaudeInitializeModels(null), []);
     assert.deepEqual(parseClaudeInitializeModels({}), []);

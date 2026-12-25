@@ -42,6 +42,15 @@ describe('renderComment with artifact source', () => {
     expect(out).not.toContain('\n\n\n'); // no double blank line from missing body
   });
 
+  it("says where a page's note is about, and quotes nothing for a note without words of the file", () => {
+    const source = { type: 'artifact' as const, name: 'Landing', filePath: 'mocks/landing.html' };
+    const element = renderComment({ ...mkComment('n1', 'Buy', 'Louder'), source: { ...source, spot: '<button> at selector `#cta`' } });
+    expect(element).toContain('From artifact "Landing" at `mocks/landing.html` (<button> at selector `#cta`):\n\n> Buy\n\nLouder');
+    const whole = renderComment({ ...mkComment('n2', '', 'Shorter overall'), source });
+    expect(whole).toContain('From artifact "Landing" at `mocks/landing.html`:\n\nShorter overall\n\n');
+    expect(whole).not.toContain('>');
+  });
+
   it('includes line numbers and section when selector is provided', () => {
     const c: PendingComment = {
       id: 'c4',

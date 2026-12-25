@@ -7,9 +7,11 @@
  * blocks and text, and the count without the reply join. On one seeded
  * database, around every time cut-off and in both owner modes, each returns
  * the same rows in the same order. The old SQL stays here as the reference,
- * with the one column added since (wake_pending: a wake Michi still owes the
- * chat, services/wakes/wakeStore.ts pendingWakeSql), and some seeded chats
- * are owed one.
+ * with what the columns came to mean since: wake_pending (a wake Michi still
+ * owes the chat, services/wakes/wakeStore.ts pendingWakeSql; some seeded
+ * chats are owed one), shows_card (any reply since the person's last message
+ * shows a card, not the latest alone) and replied (the person wrote, not a
+ * message Michi sent for them); both written out plainly here.
  */
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
@@ -22,7 +24,7 @@ import { LOCAL_AGENT_OWNER_ID, ownerMatchSql } from '../src/services/agentOwner'
 import { silentCollaborationTurnSql } from '../src/services/collaborationTurnSql';
 import { notTemporaryChatSql } from '../src/services/memory/temporaryChat';
 import { archiveGroupSql, liveConversationSql } from '../src/services/nodeLifecycleSql';
-import { CHAT_BLOCK_WAIT_MAX_AGE_MS, replyShowsCardSql } from '../src/services/pages/chatBlockWait';
+import { CHAT_BLOCK_WAIT_MAX_AGE_MS, PERSON_MESSAGE_SQL, replyShowsCardSql } from '../src/services/pages/chatBlockWait';
 import { setWorkspaceHomeHidden } from '../src/services/pages/homePages';
 import { homeHiddenJoin } from '../src/services/pages/homeVisibility';
 import { conversationCount, homeConversations, homeSections, threadStates } from '../src/services/pages/homeSections';
@@ -34,16 +36,19 @@ import { seedConversation, type SeedTurn } from './helpers/homeConversations';
 
 const TRAILING_QUESTION_SQL = "substr(rtrim(COALESCE(a.content,''),' '||char(9)||char(10)||char(13)),-1) IN ('?','？')";
 const SCHEDULED_SQL = "COALESCE(json_extract(CASE WHEN json_valid(um.metadata) THEN um.metadata ELSE '{}' END,'$.scheduledJobId'),'')";
+const personSql = (alias: string) => PERSON_MESSAGE_SQL.replaceAll('metadata', `${alias}.metadata`);
+const SHOWS_CARD_SQL = `EXISTS(SELECT 1 FROM messages c WHERE c.node_id=n.id AND c.role='assistant' AND ${replyShowsCardSql('c')}
+        AND NOT EXISTS(SELECT 1 FROM messages p WHERE p.node_id=n.id AND p.role='user' AND p.seq>c.seq AND ${personSql('p')}))`;
 
 const OLD_HOME_COLUMNS = `t.turn_id,n.id AS node_id,n.workspace_id,n.title,n.created_at AS node_created_at,n.viewed_at,
       CASE WHEN trim(COALESCE(n.title,''))='' THEN (SELECT f.content FROM messages f WHERE f.node_id=n.id AND f.role='user'
         AND trim(f.content)<>'' ORDER BY f.seq LIMIT 1) END AS first_user,
       w.name AS workspace_name,w.owner_user_id AS workspace_owner,w.settings AS workspace_settings,
       t.status AS turn_status,t.stop_reason,t.error,t.started_at,t.updated_at,t.completed_at,
-      a.id AS reply_id,a.content AS reply,${replyShowsCardSql('a')} AS shows_card,
+      a.id AS reply_id,a.content AS reply,${SHOWS_CARD_SQL} AS shows_card,
       ${silentCollaborationTurnSql({ turn: 't', input: 'um', node: 'n' })} AS silent,
       EXISTS(SELECT 1 FROM messages r WHERE r.node_id=n.id AND r.role='user' AND r.id IS NOT t.user_message_id
-        AND r.created_at>COALESCE(t.completed_at,t.updated_at)) AS replied,
+        AND r.created_at>COALESCE(t.completed_at,t.updated_at) AND ${personSql('r')}) AS replied,
       (SELECT MAX(m.created_at) FROM messages m WHERE m.node_id=n.id) AS last_message_at,
       ${pendingWakeSql('n')} AS wake_pending`;
 
@@ -66,7 +71,7 @@ const OLD_HOME_ALL = `SELECT ${OLD_HOME_COLUMNS}
 const OLD_HOME_CANDIDATES = `SELECT ${OLD_HOME_COLUMNS}
     ${OLD_CONVERSATIONS_FROM} AND (t.status IN ('active','error')
       OR (t.status='completed' AND (${TRAILING_QUESTION_SQL} OR t.completed_at>?
-        OR (${replyShowsCardSql('a')} AND COALESCE(t.completed_at,t.updated_at,t.started_at)>=?))))`;
+        OR (${SHOWS_CARD_SQL} AND COALESCE(t.completed_at,t.updated_at,t.started_at)>=?))))`;
 const OLD_HOME_COUNT = `SELECT w.settings,COUNT(*) AS n ${OLD_CONVERSATIONS_FROM} GROUP BY w.id`;
 const oldThreadStates = (count: number) => `SELECT ${OLD_HOME_COLUMNS},n.deleted_at IS NOT NULL AS archived
     FROM nodes n JOIN workspaces w ON w.id=n.workspace_id
@@ -80,10 +85,10 @@ const OLD_COMPANION_CANDIDATES = `SELECT t.turn_id,n.id AS node_id,n.workspace_i
       w.name AS workspace_name,w.settings AS workspace_settings,
       t.status AS turn_status,t.stop_reason,substr(t.error,1,400) AS error,t.started_at,t.updated_at,t.completed_at,
       a.id AS reply_id,substr(a.content,1,400) AS reply_head,substr(rtrim(COALESCE(a.content,'')),-800) AS reply_tail,
-      ${TRAILING_QUESTION_SQL} AS asks,${replyShowsCardSql('a')} AS shows_card,
+      ${TRAILING_QUESTION_SQL} AS asks,${SHOWS_CARD_SQL} AS shows_card,
       ${silentCollaborationTurnSql({ turn: 't', input: 'um', node: 'n' })} AS silent,
       EXISTS(SELECT 1 FROM messages r WHERE r.node_id=n.id AND r.role='user' AND r.id IS NOT t.user_message_id
-        AND r.created_at>COALESCE(t.completed_at,t.updated_at)) AS replied,
+        AND r.created_at>COALESCE(t.completed_at,t.updated_at) AND ${personSql('r')}) AS replied,
       ${pendingWakeSql('n')} AS wake_pending
     FROM nodes n JOIN workspaces w ON w.id=n.workspace_id
     LEFT JOIN trees tr ON tr.id=n.tree_id
@@ -94,7 +99,7 @@ const OLD_COMPANION_CANDIDATES = `SELECT t.turn_id,n.id AS node_id,n.workspace_i
     AND ${notTemporaryChatSql('n')}
     AND tr.archived_at IS NULL AND w.deleted_at IS NULL AND w.purged_at IS NULL AND w.archived_at IS NULL AND (w.owner_user_id=? OR (?='local-user' AND ?<>'1')) AND ${SCHEDULED_SQL}=''
       AND COALESCE(t.completed_at,t.updated_at,t.started_at)>=?
-      AND (t.status IN ('active','error') OR (t.status='completed' AND (${TRAILING_QUESTION_SQL} OR t.completed_at>? OR ${replyShowsCardSql('a')})))`;
+      AND (t.status IN ('active','error') OR (t.status='completed' AND (${TRAILING_QUESTION_SQL} OR t.completed_at>? OR ${SHOWS_CARD_SQL})))`;
 
 // ── Running the new SQL as the code runs it ─────────────────────────────────
 

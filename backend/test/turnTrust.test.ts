@@ -13,12 +13,13 @@ import { mapAgentEvent, type MapperContext } from '../src/agents/pi/eventMapper'
 import type { NormalizedEvent } from '../src/services/chatEvents';
 import { closeDb, getDb, initDb } from '../src/services/db';
 import {
-  deleteWorkspace, emptyWorkspaceTrash, purgeWorkspaceNodes, saveNode, saveTree, saveWorkspace, softDeleteNode,
+  deleteWorkspace, emptyWorkspaceTrash, purgeWorkspaceNodes, saveNode, saveTree, saveWorkspace,
 } from '../src/services/dbRepository';
 import {
   activeCompanionTaint, activeTurnTrust, companionRuntimeGateAuthoritative, companionTaintOf, getTurnTrust, observeTurnTrust, recordCompanionTaint,
   recordUntrustedSource, turnTaintOf,
 } from '../src/services/turnTrust';
+import { turnGuard } from '../src/services/turnGuard';
 import { activeTurnRow } from './helpers/checkinNodes';
 import { registerLiveSession } from './helpers/liveSession';
 import { clearAllSessions } from '../src/agents/sessionRegistry';
@@ -84,6 +85,16 @@ describe('turn trust', () => {
     clearAllSessions();
     closeDb();
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  test('the guard of each tool call reads what the turn consumed, compiling no statement again', (t) => {
+    const turnId = 'turn-compiled-once';
+    activeTurnRow('node-1', turnId, 'a-compiled-once');
+    assert.equal(turnGuard('node-1').outsideContent, false);
+    recordUntrustedSource({ nodeId: 'node-1', turnId }, { tool: 'WebFetch', runtimeId: 'claude' });
+    const prepare = t.mock.method(getDb(), 'prepare');
+    assert.equal(turnGuard('node-1').outsideContent, true);
+    assert.deepEqual(prepare.mock.calls.map((call) => call.arguments[0]), []);
   });
 
   test('a turn that fetched a page is untrusted while it runs and after it ends', async () => {
@@ -247,7 +258,7 @@ describe('turn trust', () => {
   test('trash keeps sources; a purge deletes them with the messages', () => {
     recordUntrustedSource({ nodeId: 'node-2', turnId: 'turn-purge' }, { tool: 'WebFetch', runtimeId: 'claude' });
     recordUntrustedSource({ nodeId: 'node-1', turnId: 'turn-purge' }, { tool: 'WebFetch', runtimeId: 'claude' });
-    softDeleteNode('node-2', Date.now(), 'group-1');
+    getDb().prepare("UPDATE nodes SET deleted_at = ?, deletion_group_id = 'group-1' WHERE id = 'node-2'").run(Date.now());
     assert.equal(rows('node-2').length, 1, 'a node in the trash can come back');
     assert.equal(emptyWorkspaceTrash('ws-1'), 1);
     assert.deepEqual(rows('node-2'), []);

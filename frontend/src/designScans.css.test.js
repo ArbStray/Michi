@@ -60,17 +60,26 @@ function ownCompounds(selector) {
 const POINTER_STATE = /:(?:hover|active|focus|focus-within|focus-visible)(?![\w-])/;
 const classesOf = (text) => new Set([...text.replace(/:not\((?:[^()]|\([^()]*\))*\)/g, '').matchAll(/\.(-?[_a-zA-Z][\w-]*)/g)].map(([, name]) => name));
 
-/** What each `:has(…)` of a compound holds, its nested parentheses kept. */
-function hasArguments(compound) {
+/** What each `:has(…)` (or other pseudo-class named) of a compound holds, its nested parentheses kept. */
+function hasArguments(compound, pseudo = ':has(') {
   const found = [];
-  for (let at = compound.indexOf(':has('); at >= 0; at = compound.indexOf(':has(', at + 1)) {
+  for (let at = compound.indexOf(pseudo); at >= 0; at = compound.indexOf(pseudo, at + 1)) {
     let depth = 0;
-    for (let i = at + 4; i < compound.length; i++) {
+    for (let i = at + pseudo.length - 1; i < compound.length; i++) {
       if (compound[i] === '(') depth++;
-      else if (compound[i] === ')' && --depth === 0) { found.push(compound.slice(at + 5, i)); break; }
+      else if (compound[i] === ')' && --depth === 0) { found.push(compound.slice(at + pseudo.length, i)); break; }
     }
   }
   return found;
+}
+
+/** Whether a selector goes from a `:has()` or `:hover` to an element it does not name, itself or in an :is() or :not() it holds. */
+function endsUnnamed(selector) {
+  const compounds = compoundsOf(selector);
+  const last = ownState(compounds.at(-1)).replace(/::?[\w-]+(?:\([^)]*\))?/g, '');
+  if (/^\*?$/.test(last) && compounds.slice(0, -1).some((compound) => /:has\(|:hover(?![\w-])/.test(compound))) return true;
+  return compounds.some((compound) => [':not(', ':is(', ':where('].flatMap((pseudo) => hasArguments(compound, pseudo))
+    .flatMap(selectorsOf).some((inner) => compoundsOf(inner).length > 1 && endsUnnamed(inner)));
 }
 
 /** The first time value of each comma-separated part of a transition or animation shorthand: its duration. */
@@ -307,8 +316,8 @@ const SCANS = [
   {
     key: 'TK-10 font-size literal',
     id: 'TK-10',
-    rule: 'Chrome text sizes go through the type scale, `--fs-md` (12px) to `--fs-3xl` (18px), never a px literal and never a size between two steps.',
-    fix: 'write a token, e.g. `font-size: var(--fs-md)` 12px, `var(--fs-lg)` 13px, `var(--fs-xl)` 14px (index.css :root).',
+    rule: 'Chrome text sizes go through the type scale, `--fs-md` (13px; 12px on a phone) to `--fs-3xl` (18px), never a px literal and never a size between two steps.',
+    fix: 'write a token, e.g. `font-size: var(--fs-md)` 13px, `var(--fs-xl)` 14px, `var(--fs-2xl)` 16px (index.css :root).',
     find: (file) => declarationHits(file, ({ prop, value }) => prop === 'font-size' && PX_LITERAL.test(value)),
     bad: ['.label { font-size: 13px; }'],
     good: ['.label { font-size: var(--fs-lg); }', '.prose th { font-size: 0.92em; }'],
@@ -317,7 +326,7 @@ const SCANS = [
     key: 'TK-10 font size under 12px',
     id: 'TK-10',
     rule: 'No interface text is set below 12px: not by `font-size`, by a `font` shorthand, by a `--fs-*` step or by a custom property a font size reads; a size that shrinks from another (`0.88em`, `* 0.9`) has a floor, `max(12px, …)`.',
-    fix: 'write `var(--fs-md)` (12px), the smallest step of the type scale, or `max(12px, 0.88em)` for a relative size, and give the element the room its text needs instead of shrinking the text.',
+    fix: 'write `var(--fs-md)`, the smallest step of the type scale (13px; 12px on a phone), or `max(12px, 0.88em)` for a relative size, and give the element the room its text needs instead of shrinking the text.',
     // A sheet's own size properties count too, so a property and its only reader can sit in one file.
     find: (file, { sizeProps }) => {
       const sizes = new Set([...sizeProps, ...fontSizeProperties([file])]);
@@ -454,6 +463,42 @@ const SCANS = [
       '.row:has(> .hit:hover) { background: var(--term-alt); }',
       '.card:has(.card__link:hover) { border-color: var(--term-line-s); }',
       '.slot:has(.other:not(.slot):hover) { color: var(--term-fg); }',
+    ],
+  },
+  {
+    key: 'PF-03 :has() or :hover before an unnamed part',
+    id: 'PF-03',
+    rule: 'After a `:has()` or a `:hover`, a selector ends in a class, an id or an attribute, not in `*` or `:not(…)`, nor after a `:has()` in a tag that text is made of: Chromium keeps one list of what every `:has()`, and one of what every `:hover`, in the app may restyle, so one such rule makes every character streamed into a message, or the pointer over it, restyle all of that message.',
+    fix: 'name what the rule styles, e.g. `.row:has(select) > .row__control`, also inside `:not()` (`.x:not(.row:not(:hover) .x)`, not `*`), or select it without the `:has()`.',
+    find: (file) => file.rules.flatMap(({ at, selectors }) => selectors
+      .filter((selector) => {
+        if (endsUnnamed(selector)) return true;
+        const compounds = compoundsOf(selector);
+        const last = compounds.pop().replace(/:(?:not|has)\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)/g, '');
+        if (/[.#[]/.test(last) || !compounds.some((compound) => /:has\(/.test(compound))) return false;
+        const tags = last.replace(/::?[\w-]+/g, '').match(/[\w-]+/g);
+        return !tags || tags.some((tag) => /^(?:span|div|p|ul|ol|li|t[dhr]|pre|code|strong|em)$/.test(tag));
+      })
+      .map((selector) => file.hit(at, selector))),
+    bad: [
+      '.settings-row:has(> .control :is(select, input:not([type]))) > .control > :not(.status) { width: 100%; }',
+      '.list :is(.goals li, li:has(.who)) > span:first-child { flex: 1 1 100%; }',
+      '.card:has(img) * { color: var(--term-fg); }',
+      '.card:not(:has(img)) > :is(div, h2) { margin: 0; }',
+      '.row:is(:hover, :has(.x)) > :first-child { color: var(--term-fg); }',
+      '.block:hover > .margin > * { opacity: 1; }',
+      '.row:hover .x:not(.row:not(:hover) *) { opacity: 1; }',
+    ],
+    good: [
+      '.settings-row:has(> .control :is(select, input:not([type]))) > .control { justify-content: stretch; }',
+      '.goals li > span:first-child { flex: 1 1 100%; }',
+      '.card:has(img) > button { color: var(--term-fg); }',
+      '.card > span:has(img) { color: var(--term-fg); }',
+      '.card:has(img) + [data-tail] { color: var(--term-fg); }',
+      '.row > .control > :not(.status):is(select, :has(select)) { width: 100%; }',
+      '.row:hover .x:not(.row:not(:hover) .x) { opacity: 1; }',
+      '.row:hover:not(:has(button:not(.x *):hover)) .x { opacity: 1; }',
+      '.row > * { color: var(--term-fg); }',
     ],
   },
   {

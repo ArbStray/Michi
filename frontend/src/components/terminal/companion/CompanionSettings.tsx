@@ -1,5 +1,7 @@
 import { onCompanionMemoryChanged } from '../../../state/memory/memoryNotifications';
-import React, { Fragment, useCallback, useEffect, useId, useRef, useState } from 'react';
+import React, { Fragment, Suspense, useCallback, useEffect, useId, useRef, useState } from 'react';
+import { deferredComponent } from '../../deferredComponent';
+import { LoadingNote } from '../../ui/Loading';
 import {
   COMPANION_LIMITS,
   companionAgo,
@@ -410,12 +412,24 @@ function SettingsBody({ snapshot, name, unavailable }: { snapshot: CompanionSnap
   );
 }
 
-/** Settings › <name> › Pages: what was Settings › Meta agent (DESIGN-v2 §1.5, item 7). */
+const LOADING_COMPONENTS = <LoadingNote label="Loading components…" />;
+/** The component library, loaded when its row opens. */
+const ComponentsSettings = deferredComponent<object>(() => import('../spaces/components/ComponentsSettings').then(module => ({ default: module.ComponentsSettings })), LOADING_COMPONENTS);
+
+/**
+ * Settings › <name> › Pages: what was Settings › Meta agent (DESIGN-v2 §1.5, item 7), and the
+ * component library, which the Pages sidebar's "Pages settings" used to hold (owner 2026-12-23).
+ */
 function PagesSection() {
+  const [components, setComponents] = useState(false);
   return (
     <SettingsSection title={PAGES_UPKEEP_TITLE}>
       <PagesUpkeepSettings />
       <HomeRecommendationsRow />
+      <SettingsRow label="Components" description="Built-in blocks and the reusable components of each workspace."
+        control={<Button size="sm" aria-expanded={components} aria-label={components ? 'Close components' : 'Browse components'} onClickCapture={timeDisclosureTurn} onClick={() => setComponents((open) => !open)}><DisclosureChevron open={components} />{components ? 'Done' : 'Browse'}</Button>}>
+        {components && <Suspense fallback={LOADING_COMPONENTS}><ComponentsSettings /></Suspense>}
+      </SettingsRow>
     </SettingsSection>
   );
 }

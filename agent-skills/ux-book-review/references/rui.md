@@ -68,7 +68,7 @@ Michi 的视觉规则已比 RUI 细（DESIGN.md 的 TK 表），所以这份表�
 > "Tip: In an application UI, don’t blindly choose the size of your headings based on hierarchy without considering content priority."
 
 来源：https://medium.com/refactoring-ui/redesigning-laravel-io-c47ac495dff0 （二手，Separate visual hierarchy from document hierarchy，p.46）。
-- 查：应用页（Settings、Scheduled、Trash、Branches、Pages 数据库、Today、Home 分区）的页面标题 ≤ `--fs-4xl` 22px，且不是页里最抢眼的元素。区块标题当标签用：`--fs-xs` 或 `--fs-sm`、大写、`--term-muted`（TK-15），不比它下面的行标题大。DOM 用 h2、视觉上是 10px 大写，判 pass。
+- 查：应用页（Settings、Scheduled、Trash、Branches、Pages 数据库、Today、Home 分区）的页面标题 ≤ `--fs-4xl` 22px，且不是页里最抢眼的元素。区块标题当标签用：`--fs-xs` 或 `--fs-sm`、`--term-muted`、500，桌面句首大写（owner 2026-12-22，手机仍全大写），不比它下面的行标题大。DOM 用 h2、视觉上是 13px 的灰色小字，判 pass。
 - 注意：文档型内容（Pages 文档、消息里的 Markdown 标题）按文档层级。
 - Michi：Home 的 28px 问候和 36px hero 标题是 owner 定的展示文字（m:6pv1，TK-10），不缩小。
 - 规则：TK-10、TK-15

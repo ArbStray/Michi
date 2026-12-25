@@ -589,7 +589,6 @@ export class AcpAgentSession implements AgentSession {
         const transportText = this.firstMessagePreamble && !quick
             ? `${this.firstMessagePreamble}\n${textForModel}`
             : textForModel;
-        this.firstMessagePreamble = null;
         const buf: string[] = [];
         this.pendingAssistantBuf = buf;
         try {
@@ -824,7 +823,15 @@ export class AcpAgentSession implements AgentSession {
         await this.runtime.refreshAgentRunTools?.(this.nativeSessionId, signal);
         await this.reconcilePolicyPresets(c);
         await this.reconcileGuardedAgent();
+        if (signal.aborted) {
+            yield { kind: 'turn_end', stopReason: 'cancelled' };
+            return;
+        }
         let endMcpTurn: (() => void) | undefined;
+        // `text` holds the preamble. It is used up only by a prompt that may
+        // have reached the agent: one that failed before this, or that was
+        // never sent, leaves it to the next message.
+        const preamble = this.firstMessagePreamble;
         try {
             // Recovery can replace the MCP group. Activate the rebuilt binding
             // only once the native client is ready to accept this prompt.

@@ -17,10 +17,7 @@ vi.mock('./pages/Scheduled', async () => {
 vi.mock('./spaces/SpaceView', () => ({ default: () => <div>Space view</div> }));
 vi.mock('./pages/settings/AppearancePane', () => ({ AppearancePane: () => <div>Appearance pane</div> }));
 vi.mock('./pages/settings/ModelPane', () => ({ ModelPane: () => <div>Model pane</div> }));
-vi.mock('./scheduled/useScheduledJobs', () => {
-  const snapshot = () => ({ jobs: [{ id: 'job-1', name: 'Digest', workspaceId: 'w1', activeRunId: null, schedule: { kind: 'every', everySeconds: 3600 } }], loading: false, unavailable: false });
-  return { useScheduledJobs: snapshot, useScheduledJobsSnapshot: snapshot };
-});
+vi.mock('./scheduled/useScheduledJobs', async (orig) => ({ ...await orig<any>(), useScheduledJobs: () => ({ jobs: [{ id: 'job-1', name: 'Digest', workspaceId: 'w1', activeRunId: null, schedule: { kind: 'every', everySeconds: 3600 } }], loading: false, unavailable: false }) }));
 vi.mock('../../state/pages/useSpaces', () => ({ useSpaces: () => ({ spaces: [], status: 'ready', error: null, refresh: vi.fn() }) }));
 vi.mock('../../state/chatStore', async () => {
   const actual = await vi.importActual<any>('../../state/chatStore');
@@ -75,6 +72,28 @@ describe('TerminalShell areas', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Navigate forward' }));
     expect(await screen.findByText('Conversation home')).toBeTruthy();
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Navigate forward' }).disabled).toBe(true);
+  });
+
+  it('shows one New thread: in the view tabs row while the list shows, in the top bar otherwise', async () => {
+    render(<PrefsProvider><TerminalShell /></PrefsProvider>);
+    const where = () => {
+      const buttons = screen.getAllByRole('button', { name: 'New thread' });
+      expect(buttons).toHaveLength(1);
+      return buttons[0].closest('.sidebar-view-bar') ? 'sidebar' : buttons[0].closest('.terminal-topbar') ? 'topbar' : 'elsewhere';
+    };
+    expect(where()).toBe('sidebar');
+    fireEvent.click(rail('scheduled'));
+    expect(await screen.findByText('Scheduled page')).toBeTruthy();
+    expect(where()).toBe('topbar');
+    fireEvent.click(rail('spaces'));
+    expect(where()).toBe('topbar');
+    fireEvent.click(rail('conversations'));
+    expect(await screen.findByText('Conversation home')).toBeTruthy();
+    expect(where()).toBe('sidebar');
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse sidebar' }));
+    expect(where()).toBe('topbar');
+    fireEvent.click(screen.getByRole('button', { name: 'Open sidebar' }));
+    expect(where()).toBe('sidebar');
   });
 
   it('opens Settings over the current area and remembers its section when reopened', async () => {
@@ -181,7 +200,7 @@ describe('TerminalShell areas', () => {
     render(<PrefsProvider><TerminalShell /></PrefsProvider>);
     openInternalPage('scheduled');
     expect(await screen.findByText('Scheduled page')).toBeTruthy();
-    expect(crumb()).toBe('SCHEDULED');
+    expect(crumb()).toBe('Scheduled');
     fireEvent.click(screen.getByRole('button', { name: 'Digest' }));
     expect(await screen.findByText('Job detail page')).toBeTruthy();
 

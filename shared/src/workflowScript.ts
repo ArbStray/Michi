@@ -308,8 +308,8 @@ export interface WorkflowScriptPlanViewV1 {
 /**
  * What propose_workflow and run_workflow return to the agent (JSON first,
  * as the multi-model tools do): the run whose card the reply shows, and the
- * plan revision proposed. `workflow_started`: a trusted recipe ran without a
- * plan card.
+ * plan revision proposed. `workflow_started`: the script or template started
+ * directly.
  */
 export interface WorkflowScriptToolResult {
   status: 'workflow_proposed' | 'workflow_started';
@@ -318,7 +318,7 @@ export interface WorkflowScriptToolResult {
 }
 
 /**
- * run_workflow's result when a trusted recipe ran without a plan card
+ * A script or template's result when it started directly
  * (design §9): the run, the plan revision it started, and how this run
  * differs from the recipe (U19), as the run card says it.
  */
@@ -426,17 +426,16 @@ export function parseWorkflowScriptPlanView(value: unknown): WorkflowScriptPlanV
 
 /**
  * A propose_workflow or run_workflow result; null for anything else (a
- * multi-model proposal included). propose_workflow answers with
- * WorkflowScriptProposalV1 (status 'proposed', shape 'script'), read here
- * as the plan revision it proposed.
+ * legacy multi-model proposal included). Script-shaped Compare results
+ * also name their run here, whether proposed or already started.
  */
 export function parseWorkflowScriptToolResult(value: unknown): WorkflowScriptToolResult | null {
   const raw = rec(value);
   const runId = idOf(raw?.runId);
-  if (raw?.status === 'proposed' && raw.shape === 'script' && runId?.startsWith('wfr_')) {
+  if ((raw?.status === 'proposed' || raw?.status === 'started') && raw.shape === 'script' && runId?.startsWith('wfr_')) {
     const planRevision = raw.planRevision;
     if (!Number.isSafeInteger(planRevision) || (planRevision as number) < 1) return null;
-    return { status: 'workflow_proposed', runId, revision: planRevision as number };
+    return { status: raw.status === 'started' ? 'workflow_started' : 'workflow_proposed', runId, revision: planRevision as number };
   }
   const revision = raw?.revision;
   if (!raw || (raw.status !== 'workflow_proposed' && raw.status !== 'workflow_started') || !runId?.startsWith('wfr_')) return null;

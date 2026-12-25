@@ -792,7 +792,7 @@ describe('one tool kind', () => {
     });
     const tools = [search('1', 'a'), search('2', 'b'), search('3', 'c')];
     const { container } = render(<ToolCallGroup tools={tools} />);
-    expect(container.textContent).toMatch(/Searched the web 3 times/);
+    expect(container.textContent?.replace(/\s/g, ' ')).toContain('Used 3 tools');
     expect(container.textContent).not.toMatch(/ran 3 commands|Bash/i);
   });
 });
@@ -837,6 +837,21 @@ describe('StreamActivityIndicator · line chrome', () => {
 });
 
 describe('line chrome · settled sentence', () => {
+  // jsdom has no layout and no canvas: give the line 300px and the text 7px per character.
+  let measured = 0;
+  const pen = { measureText: (text: string) => { measured += 1; return { width: text.length * 7 }; } };
+  let spies: Array<{ mockRestore(): void }> = [];
+  beforeEach(() => {
+    measured = 0;
+    spies = [
+      vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) {
+        return this.classList.contains('agent-line__lead') ? 300 : 0;
+      }),
+      vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => pen as never),
+    ];
+  });
+  afterEach(() => { for (const spy of spies) spy.mockRestore(); });
+
   it('fits the sentence by dropping whole phrases into +N, keeping every phrase for screen readers', () => {
     const many: ToolCallState[] = [
       bash('d1', 'git diff --stat dev...origin/dev', 'Show files origin/dev changed'),
@@ -844,26 +859,13 @@ describe('line chrome · settled sentence', () => {
       bash('m1', 'git merge origin/dev --no-edit', 'Merge origin/dev'),
       bash('t1', 'npm test -w frontend -- src/a.test.ts src/b.test.tsx', 'Run related unit tests'),
     ];
-    // jsdom has no layout: give the line 300px and the text 7px per character.
-    const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) {
-      return this.classList.contains('agent-line__lead') ? 300 : 0;
-    });
-    const rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
-      const w = this.classList.contains('agent-line__measure') ? (this.textContent ?? '').length * 7 : 0;
-      return { width: w, height: 20, top: 0, left: 0, right: w, bottom: 20, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
-    });
-    try {
-      const { container } = render(<ToolCallGroup tools={many} />);
-      const lead = container.querySelector<HTMLElement>('.agent-line__lead.is-sentence')!;
-      // 300px holds 42 characters: what the run looked at goes first; the merge and the checks stay.
-      expect(shownLead(container)).toBe(`Merged origin/dev; 2${NB}test files passed${NB}+1`);
-      expect(lead.querySelector('.sr-only')!.textContent)
-        .toBe(`Explored 3${NB}files and 1${NB}command, then merged origin/dev; 2${NB}test files passed`);
-      expect(lead.querySelector('.agent-line__sentence')!.getAttribute('title')).toBe(lead.querySelector('.sr-only')!.textContent);
-    } finally {
-      width.mockRestore();
-      rect.mockRestore();
-    }
+    const { container } = render(<ToolCallGroup tools={many} />);
+    const lead = container.querySelector<HTMLElement>('.agent-line__lead.is-sentence')!;
+    // 300px holds 42 characters: what the run looked at goes first; the merge and the checks stay.
+    expect(shownLead(container)).toBe(`Merged origin/dev; 2${NB}test files passed${NB}+1`);
+    expect(lead.querySelector('.sr-only')!.textContent)
+      .toBe(`Explored 3${NB}files and 1${NB}command, then merged origin/dev; 2${NB}test files passed`);
+    expect(lead.querySelector('.agent-line__sentence')!.getAttribute('title')).toBe(lead.querySelector('.sr-only')!.textContent);
   });
 
   it('does not measure again when the transcript reappears at the same width', () => {
@@ -873,30 +875,15 @@ describe('line chrome · settled sentence', () => {
       bash('m1', 'git merge origin/dev --no-edit', 'Merge origin/dev'),
       bash('t1', 'npm test -w frontend -- src/a.test.ts src/b.test.tsx', 'Run related unit tests'),
     ];
-    const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) {
-      return this.classList.contains('agent-line__lead') ? 300 : 0;
-    });
-    let measured = 0;
-    const rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
-      const probe = this.classList.contains('agent-line__measure');
-      if (probe) measured += 1;
-      const w = probe ? (this.textContent ?? '').length * 7 : 0;
-      return { width: w, height: 20, top: 0, left: 0, right: w, bottom: 20, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
-    });
-    try {
-      const view = (mode: 'visible' | 'hidden') => <Activity mode={mode}><ToolCallGroup tools={many} /></Activity>;
-      const { container, rerender } = render(view('visible'));
-      const shown = shownLead(container);
-      expect(measured).toBeGreaterThan(0);
-      measured = 0;
-      act(() => rerender(view('hidden')));
-      act(() => rerender(view('visible')));
-      expect(measured).toBe(0);
-      expect(shownLead(container)).toBe(shown);
-    } finally {
-      width.mockRestore();
-      rect.mockRestore();
-    }
+    const view = (mode: 'visible' | 'hidden') => <Activity mode={mode}><ToolCallGroup tools={many} /></Activity>;
+    const { container, rerender } = render(view('visible'));
+    const shown = shownLead(container);
+    expect(measured).toBeGreaterThan(0);
+    measured = 0;
+    act(() => rerender(view('hidden')));
+    act(() => rerender(view('visible')));
+    expect(measured).toBe(0);
+    expect(shownLead(container)).toBe(shown);
   });
 });
 

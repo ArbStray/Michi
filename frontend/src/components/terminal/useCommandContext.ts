@@ -19,7 +19,7 @@ import { openTerminal } from './openTerminal';
 
 type CommandSource = Pick<ReturnType<typeof useChatStore>,
   'activeProject' | 'selection' | 'clearSelection' | 'openPane' | 'createMergedChat' |
-  'activateTree' | 'archiveTree' | 'unarchiveTree' | 'selectProject' | 'revealNode' |
+  'archiveTree' | 'selectProject' | 'revealNode' |
   'focusedPane' | 'cancelStream' | 'openTerminalPane'>;
 
 /** The palette and shortcuts share actions and availability; read nodes at invocation time. */
@@ -33,9 +33,7 @@ export function useCommandContext(
     clearSelection,
     openPane,
     createMergedChat,
-    activateTree,
     archiveTree,
-    unarchiveTree,
     selectProject,
     revealNode,
     focusedPane,
@@ -103,8 +101,6 @@ export function useCommandContext(
       allChats: [],
       workspaces: [],
       switchWorkspace: selectProject,
-      liveTrees: [],
-      archivedTrees: [],
       switchProject: selectProject,
       hasActiveProject: !!activeProject,
       setPage: (p) => { setPage(p); onClose(); },
@@ -138,9 +134,7 @@ export function useCommandContext(
       createThread: () => { setPage('home'); onClose(); },
       createTemporaryChat: () => { setTemporaryChatDraft(true); setPage('home'); onClose(); },
       openTerminal: threadProject ? () => { onClose(); openTerminal(openTerminalPane); } : undefined,
-      activateTree: (treeId) => { activateTree(treeId); onClose(); },
       archiveTree: (treeId) => { archiveTree(treeId); onClose(); },
-      unarchiveTree: (treeId) => { unarchiveTree(treeId); onClose(); },
       activeTreeId: threadProject?.activeTreeId ?? null,
       openAllTasks: () => { requestAllTasks(); onClose(); },
       companion,

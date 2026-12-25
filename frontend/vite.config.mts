@@ -4,7 +4,7 @@ import tailwindcss from '@tailwindcss/vite';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { dirname } from 'node:path';
-import { frontendManualChunk } from './viteChunks';
+import { asciiChunks, frontendManualChunk } from './viteChunks';
 
 const packageRequire = createRequire(import.meta.url);
 const testGuards = packageRequire('../scripts/testGuards.cjs');
@@ -37,7 +37,7 @@ const checkoutIdentity = (): Plugin => ({
 });
 
 export default defineConfig({
-  plugins: [tailwindcss(), react(), checkoutIdentity()],
+  plugins: [tailwindcss(), react(), checkoutIdentity(), asciiChunks()],
   base: './',
   define: {
     'import.meta.env.VITE_MICHI_RESTRICTED_RUNTIMES': JSON.stringify(restrictedRuntimeBuildFlag()),

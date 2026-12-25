@@ -35,6 +35,7 @@ export function peerCapabilities(): PeerCapabilitiesV1 {
   return {
     protocol: PEER_PROTOCOL_VERSION, machineId: localMachineId(), machineName: localMachineName(),
     operations: [...PEER_READ_OPERATIONS, ...PEER_WRITE_OPERATIONS],
+    runAccessTiers: true,
   };
 }
 
@@ -167,7 +168,7 @@ export async function runPeerRead(callerConnectionId: string, op: PeerReadOperat
         const results = await runSearch({
           kind: 'keyword', query: args.query, workspaceId, limit: args.limit ?? 10,
           options: {
-            excludeTemporaryChats: true, excludeDeletedWorkspaces: true, excludeNavigationDisabled: true,
+            excludeTemporaryChats: true, excludeNavigationDisabled: true,
             ...(args.includeScheduledRuns ? { includeScheduledRuns: true } : {}),
           },
         });

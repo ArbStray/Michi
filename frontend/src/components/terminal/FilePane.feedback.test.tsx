@@ -61,6 +61,20 @@ beforeEach(() => {
 });
 
 describe('FilePane captured feedback', () => {
+  it('uses the captured thread for its branch picker and forwards the branch-only selection', async () => {
+    H.nodes.a = { ...H.nodes.a, runtimeId: 'codex', modelId: 'parent-model', reasoning: 'low' };
+    const view = render(<FilePane item={item} />); await loaded(view.container);
+    let context: unknown; act(() => { context = capture(view.container); });
+    const source = H.props!.branchModel;
+    expect(typeof source).toBe('function');
+    if (typeof source !== 'function') throw new Error('Expected a captured-thread model source');
+    expect(source(context)?.binding).toMatchObject({ runtime: 'codex', model: 'parent-model', reasoning: 'low' });
+    const branchSelection = { runtimeId: 'claude', modelId: 'sonnet', reasoning: 'high' as const };
+    act(() => { H.props!.onBranch('selected', 'why?', undefined, undefined, context, branchSelection); });
+    expect(H.branch).toHaveBeenCalledWith('a', expect.any(String), expect.objectContaining({ branchSelection }));
+    expect(H.nodes.a.modelId).toBe('parent-model');
+  });
+
   it('keeps the selected version, selector and target after reload and origin changes', async () => {
     const view = render(<FilePane item={item} />); await loaded(view.container);
     let context: unknown; act(() => { context = capture(view.container); });

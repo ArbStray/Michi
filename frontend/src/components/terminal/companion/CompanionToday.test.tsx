@@ -49,7 +49,7 @@ const items = [
   companionItem('d', { title: 'Standup in 10 minutes', source: 'calendar', subtype: 'meeting_soon', bucket: 'fyi', severity: 'digest' }),
 ];
 
-const CR_ROW = 'CR-1 has 2 comments waiting for your reply';
+const CR_ROW = 'Add the retry';
 
 function today(overrides: Parameters<typeof companionSnapshot>[0] = {}, props: Partial<React.ComponentProps<typeof CompanionToday>> = {}) {
   const handlers = { onOpenItem: vi.fn(), onAsk: vi.fn(), onOpenSettings: vi.fn() };
@@ -74,7 +74,7 @@ afterEach(() => { hasFocus.mockRestore(); resetEndedWaitsForTest(); });
 describe('the Today tab', () => {
   it('counts what waits on the user and is those rows: the header can never disagree with them', () => {
     today();
-    expect(screen.getByRole('heading', { name: '2 need you' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Needs you, 2' })).toBeTruthy();
     const waiting = screen.getByRole('region', { name: 'Needs you' });
     expect(within(waiting).getByText('Checkout failed in production')).toBeTruthy();
     expect(within(waiting).getByText(CR_ROW)).toBeTruthy();
@@ -110,7 +110,7 @@ describe('the Today tab', () => {
       listeners.forEach((listener) => listener());
     });
     // The count follows in that commit; the row leaves in one frame (not the user's action: no collapse), once its presence lets go.
-    expect(screen.getByRole('heading', { name: '2 need you' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Needs you, 2' })).toBeTruthy();
     await waitFor(() => expect(within(screen.getByRole('region', { name: 'Needs you' })).queryByText('Push dev')).toBeNull());
   });
 
@@ -118,6 +118,39 @@ describe('the Today tab', () => {
     today({ items: [] });
     expect(screen.getByRole('heading', { name: 'Nothing needs you' })).toBeTruthy();
     expect(screen.queryByRole('region', { name: 'Needs you' })).toBeNull();
+  });
+
+  it('heads Today with a small "Needs you" and the count after it on the desktop (owner 2026-12-23)', () => {
+    today();
+    const head = screen.getByRole('heading', { name: 'Needs you, 2' });
+    // The small heading the groups have, the words first, one space, then the count.
+    expect(head.className).toBe('companion-today__head t-small-heading');
+    expect(head.textContent).toBe('Needs you 2');
+    expect(head.querySelector('.companion-today__count')!.textContent).toBe('2');
+    // Focusable from script: a row that leaves hands its focus to it.
+    expect(head.tabIndex).toBe(-1);
+  });
+
+  it('keeps the same small heading, and its words, when nothing waits', () => {
+    today({ items: [] });
+    const head = screen.getByRole('heading', { name: 'Nothing needs you' });
+    expect(head.className).toBe('companion-today__head t-small-heading');
+    expect(head.hasAttribute('aria-label')).toBe(false);
+    expect(head.querySelector('.companion-today__count')).toBeNull();
+  });
+
+  it('keeps the phone’s large count and its words', () => {
+    const width = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+    try {
+      today();
+      const head = screen.getByRole('heading', { name: '2 need you' });
+      expect(head.className).toBe('companion-today__head');
+      expect(head.hasAttribute('aria-label')).toBe(false);
+      expect(head.innerHTML).toBe('<span class="companion-today__count">2</span> need you');
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+    }
   });
 
   it('folds the user’s own work and the rest away, and every folded row keeps its step', () => {
@@ -142,7 +175,7 @@ describe('the Today tab', () => {
     expect(screen.queryByText('Standup in 10 minutes')).toBeNull();
   });
 
-  it('keeps only three rows open and folds the rest as the same rows', () => {
+  it('shows a lone overflow row directly with its action', () => {
     today({
       items: [
         ...items,
@@ -151,13 +184,8 @@ describe('the Today tab', () => {
       ],
     });
     const waiting = screen.getByRole('region', { name: 'Needs you' });
-    expect(screen.getByRole('heading', { name: '4 need you' })).toBeTruthy();
-    expect(within(waiting).queryByText('CR-9 is waiting for your review')).toBeNull();
-    const spill = within(waiting).getByRole('button', { name: /more need you/ });
-    expect(spill.textContent).toContain('1 more need you');
-    expect(spill.textContent).toContain('1 row');
-    fireEvent.click(spill);
-    // The folded row is the same row, with the same step.
+    expect(screen.getByRole('heading', { name: 'Needs you, 4' })).toBeTruthy();
+    expect(within(waiting).queryByRole('button', { name: /more need you/ })).toBeNull();
     expect(within(waiting).getByText('CR-9 is waiting for your review')).toBeTruthy();
     expect(within(waiting).getByRole('button', { name: 'Review it: CR-9 is waiting for your review' })).toBeTruthy();
   });
@@ -182,15 +210,22 @@ describe('the Today tab', () => {
   it('marks seen the new items it has on screen, not the ones still folded away', () => {
     const { view } = today();
     expect(mocks.seen).toHaveBeenCalledTimes(1);
-    expect(mocks.seen).toHaveBeenCalledWith(['a']);
+    expect(mocks.seen).toHaveBeenCalledWith([{ id: 'a', version: 'v1' }]);
     fireEvent.click(screen.getByRole('button', { name: /Tucked away/ }));
-    expect(mocks.seen).toHaveBeenLastCalledWith(['a', 'c', 'd']);
+    expect(mocks.seen).toHaveBeenLastCalledWith([{ id: 'a', version: 'v1' }, { id: 'c', version: 'v1' }, { id: 'd', version: 'v1' }]);
     // Marked seen: the dot stays for this visit.
     view.rerender(<CompanionToday snapshot={companionSnapshot({ items: items.map((entry) => ({ ...entry, status: 'seen' as const })) })}
       arrivals={{}} onOpenItem={vi.fn()} onAsk={vi.fn()} onOpenSettings={vi.fn()} />);
     const row = document.querySelector('[data-item-id="a"]')!;
     expect(within(row as HTMLElement).getByLabelText('New')).toBeTruthy();
     expect(document.querySelector('[data-item-id="b"] [aria-label="New"]')).toBeNull();
+  });
+
+  it('marks a changed version even when the same ids remain on screen', () => {
+    const { view } = today();
+    view.rerender(<CompanionToday snapshot={companionSnapshot({ items: items.map((item) => ({ ...item, version: 'r2' })) })}
+      arrivals={{}} onOpenItem={vi.fn()} onAsk={vi.fn()} onOpenSettings={vi.fn()} />);
+    expect(mocks.seen).toHaveBeenLastCalledWith([{ id: 'a', version: 'r2' }]);
   });
 
   it('leaves new items new while the window is in the background', () => {
@@ -326,7 +361,7 @@ function openMoved(name = 'Michi'): HTMLElement {
 
 describe('what a check-in did on Today (DESIGN-v2 §2.7)', () => {
   const change = (overrides: Partial<CompanionCheckinChangeDto>): CompanionCheckinChangeDto => ({
-    id: 'crc-1', runId: 'cmr-1', targetKind: 'item', targetId: 'gone', action: 'dismiss', reason: 'merged yesterday',
+    id: 'crc-1', runId: 'cmr-1', targetKind: 'item', targetId: 'gone', version: 'r1', action: 'dismiss', reason: 'merged yesterday',
     title: 'CR-9 needs attention', at: Date.now() - 3_600_000, undoneAt: null, standing: true, snoozedUntil: null, ...overrides,
   });
   const snooze = (overrides: Partial<CompanionCheckinChangeDto>) => change({
@@ -346,7 +381,7 @@ describe('what a check-in did on Today (DESIGN-v2 §2.7)', () => {
     expect([...dismissed.querySelectorAll('.companion-moved__acts button')].map((button) => button.textContent)).toEqual(['Undo', 'Should have told me']);
     expect(moved.querySelector('[data-moved-item-id="later"]')!.textContent).toContain('Snoozed by Michi — after the meeting');
     fireEvent.click(within(dismissed).getByRole('button', { name: 'Undo: CR-9 needs attention' }));
-    await waitFor(() => expect(mocks.act).toHaveBeenCalledWith('gone', { action: 'restore' }));
+    await waitFor(() => expect(mocks.act).toHaveBeenCalledWith('gone', { action: 'restore', version: 'r1' }));
     await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith('Put “CR-9 needs attention” back on Today'));
   });
 

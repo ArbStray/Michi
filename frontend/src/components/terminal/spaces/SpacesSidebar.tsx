@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AnimatePresence } from 'motion/react';
-import { ChevronRightIcon, DocIcon, EyeOffIcon, HomeIcon, KanbanIcon, PlusIcon, SlidersIcon, TableIcon } from '../icons';
+import { ChevronRightIcon, DocIcon, EyeOffIcon, HomeIcon, KanbanIcon, PlusIcon, TableIcon } from '../icons';
 import type { FirstRunProgressDto, PageSummaryDto, SpaceSummaryDto, WorkspaceHomeSummaryDto } from 'michi-shared';
 import type { Project } from '../../../state/chatTypes';
 import { useChatProjects } from '../../../state/chatStore';
+import { usePhoneLayout } from '../../../hooks/usePhoneLayout';
 import { usePrefs } from '../../../state/prefs';
 import { backendConnectionIdForWorkspace, LOCAL_BACKEND_CONNECTION_ID } from '../../../config/backendConnections';
 import { useSpaces } from '../../../state/pages/useSpaces';
@@ -63,7 +64,7 @@ function useExpandedWorkspaces(): [ReadonlySet<string>, (key: string) => void] {
  * panel of every area, opened with ⌘J or the Topbar button, and its History
  * is in that panel's menu (DESIGN-v2 §1.4).
  */
-export function SpacesSidebar({ current, onOpenHome, onOpenWorkspace, onOpenPage, onOpenAllTasks, onNewSpace, onOpenSettings, settingsOpen }: {
+export function SpacesSidebar({ current, onOpenHome, onOpenWorkspace, onOpenPage, onOpenAllTasks, onNewSpace }: {
   current: SpacesSidebarCurrent;
   onOpenHome: () => void;
   onOpenWorkspace: (target: WorkspaceTarget) => void;
@@ -71,8 +72,6 @@ export function SpacesSidebar({ current, onOpenHome, onOpenWorkspace, onOpenPage
   /** Opens All tasks; without it there is no All tasks row. */
   onOpenAllTasks?: () => void;
   onNewSpace: () => void;
-  onOpenSettings?: () => void;
-  settingsOpen?: boolean;
 }) {
   const { projects } = useChatProjects();
   const { prefs } = usePrefs();
@@ -95,47 +94,50 @@ export function SpacesSidebar({ current, onOpenHome, onOpenWorkspace, onOpenPage
   // connection; an offline one's are not shown at all.
   const offline = useOfflineConnections();
   const onlineGroups = useMemo(() => groups.filter(([connectionId]) => !offline.has(connectionId)), [groups, offline]);
-  // Only a single online group knows when the entire list has finished loading empty.
-  const singleOnlineGroup = groups.length === 1 && onlineGroups.length === 1;
   const databases = useWorkspaceDatabases(onlineGroups);
   // All tasks counts the tasks in every reachable workspace's task database.
   const taskCount = databases.items.reduce((sum, database) => sum + (database.role === 'tasks' ? database.rowCount : 0), 0);
-  const allTasksCurrent = current.kind === 'all-tasks' && !settingsOpen;
-  const homeCurrent = current.kind === 'home' && !settingsOpen;
+  const allTasksCurrent = current.kind === 'all-tasks';
+  const homeCurrent = current.kind === 'home';
   const localFirstRun = useSpacesFirstRun(LOCAL_BACKEND_CONNECTION_ID);
   const homeReading = firstRunActive(localFirstRun.data);
   const openHome = useCallback(() => { clearHeldWorkspaceHome(); onOpenHome(); }, [onOpenHome]);
 
   const openAllTasks = useCallback(() => { clearHeldWorkspaceHome(); onOpenAllTasks?.(); }, [onOpenAllTasks]);
+  // One column on both layouts (owner 2026-12-23, mocks/michi-pages; the phone takes the desktop's): a "Pages"
+  // heading with New page, the workspaces and their pages, the databases, and All tasks last. Pages settings
+  // has no row: Settings › <name> › Pages holds them. The desktop has no Overview row, since the rail's Pages
+  // icon opens it; the phone has no rail, and its drawer's Pages tab leaves the drawer open, so it keeps the row.
+  const phone = usePhoneLayout();
 
   return (
     <div className="area-side spaces-side" aria-label="Pages navigation">
       <SidebarScroller className="area-side__grow">
-        <div className="area-side__row is-strong is-nav" role="button" tabIndex={0} aria-current={homeCurrent ? 'page' : undefined} onClick={openHome} onKeyDown={keys(openHome)}>
-          <HomeIcon aria-hidden="true" />
-          <span className="area-side__label">Overview</span>
+        <div className="area-side__section spaces-side__top">
+          <span>Pages</span>
           {homeReading && <span className="agent-spinner" role="img" aria-label={`${name} is reading`} />}
+          <button type="button" className="area-side__section-btn" aria-label="New page" onClick={onNewSpace}><PlusIcon aria-hidden="true" /></button>
         </div>
+        {phone && (
+          <div className="area-side__row is-strong is-nav" role="button" tabIndex={0} aria-current={homeCurrent ? 'page' : undefined} onClick={openHome} onKeyDown={keys(openHome)}>
+            <HomeIcon aria-hidden="true" />
+            <span className="area-side__label">Overview</span>
+          </div>
+        )}
+        {groups.map(([connectionId, list]) => offline.has(connectionId)
+          ? <OfflineConnectionWorkspaces key={connectionId} connectionId={connectionId} workspaces={list} current={current} onOpenWorkspace={onOpenWorkspace} />
+          : <ConnectionWorkspaces key={connectionId} connectionId={connectionId} workspaces={list} current={current} expanded={expanded}
+            onToggle={toggle} onOpenWorkspace={onOpenWorkspace} onOpenPage={onOpenPage} />)}
+        <div className="area-side__section">Databases</div>
+        <DatabaseRows databases={databases} />
         {onOpenAllTasks && (
-          <div className="area-side__row is-strong is-nav" role="button" tabIndex={0} aria-current={allTasksCurrent ? 'page' : undefined} onClick={openAllTasks} onKeyDown={keys(openAllTasks)}>
+          <div className="area-side__row is-strong is-nav spaces-side__last" role="button" tabIndex={0} aria-current={allTasksCurrent ? 'page' : undefined} onClick={openAllTasks} onKeyDown={keys(openAllTasks)}>
             <KanbanIcon aria-hidden="true" />
             <span className="area-side__label">All tasks</span>
             {taskCount > 0 && <span className="area-side__count" aria-label={`${taskCount} tasks`}>{taskCount}</span>}
           </div>
         )}
-        {!singleOnlineGroup && <WorkspacesHeading empty={groups.length === 0} onNewSpace={onNewSpace} />}
-        {groups.map(([connectionId, list]) => offline.has(connectionId)
-          ? <OfflineConnectionWorkspaces key={connectionId} connectionId={connectionId} workspaces={list} current={current} onOpenWorkspace={onOpenWorkspace} />
-          : <ConnectionWorkspaces key={connectionId} connectionId={connectionId} workspaces={list} current={current} expanded={expanded}
-            onNewSpace={singleOnlineGroup ? onNewSpace : undefined} onToggle={toggle} onOpenWorkspace={onOpenWorkspace} onOpenPage={onOpenPage} />)}
-        <div className="area-side__section">Databases</div>
-        <DatabaseRows databases={databases} />
       </SidebarScroller>
-      <div className="area-side__foot spaces-side__footer">
-        <button type="button" className="area-side__row is-strong is-nav" aria-label="Pages settings" aria-current={settingsOpen ? 'page' : undefined} onClick={onOpenSettings}>
-          <SlidersIcon aria-hidden="true" /><span className="area-side__label">Pages settings</span>
-        </button>
-      </div>
     </div>
   );
 }
@@ -148,21 +150,7 @@ function keys(action: () => void) {
   };
 }
 
-function WorkspacesHeading({ empty, onNewSpace }: { empty: boolean; onNewSpace: () => void }) {
-  return <>
-    <div className="area-side__section">Workspaces
-      {!empty && <button type="button" className="area-side__section-btn" aria-label="New page" onClick={onNewSpace}><PlusIcon aria-hidden="true" /></button>}
-    </div>
-    {empty && (
-      <button type="button" className="area-side__row is-nav spaces-side__new" onClick={onNewSpace}>
-        <PlusIcon aria-hidden="true" />New page
-      </button>
-    )}
-  </>;
-}
-
-function ConnectionWorkspaces({ connectionId, workspaces, current, expanded, onToggle, onOpenWorkspace, onOpenPage, onNewSpace }: {
-  onNewSpace?: () => void;
+function ConnectionWorkspaces({ connectionId, workspaces, current, expanded, onToggle, onOpenWorkspace, onOpenPage }: {
   connectionId: string;
   workspaces: Project[];
   current: SpacesSidebarCurrent;
@@ -216,11 +204,10 @@ function ConnectionWorkspaces({ connectionId, workspaces, current, expanded, onT
   const status = spaces !== null && homesRead ? 'ready' : spacesStatus === 'error' || workspaceHomes.status === 'error' ? 'error' : 'loading';
   const retry = () => { refreshSpaces(); workspaceHomes.refresh(); };
   return <>
-    {onNewSpace && <WorkspacesHeading empty={status === 'ready' && available.length === 0} onNewSpace={onNewSpace} />}
     <MachineHeading connectionId={connectionId} />
     {shown.map((workspace) => row(workspace, false))}
     {available.length === 0 && (status === 'ready'
-      ? !onNewSpace && <div className="area-side__note">No pages yet.</div>
+      ? <div className="area-side__note">No pages yet.</div>
       : status === 'loading'
         ? <SkeletonList variant="side" label="Loading pages…" onRetry={retry} />
         : <div className="area-side__note" role="alert">Couldn’t read the pages. <Button variant="ghost" size="sm" onClick={retry}>Retry</Button></div>)}
@@ -302,6 +289,9 @@ function WorkspaceRow({ workspace, connectionId, spaces, tone, open, run, propos
   const isCurrent = current.kind === 'workspace' && current.workspaceId === workspace.id && current.backendConnectionId === connectionId;
   const hasChildren = spaces.length > 0;
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  // The name's button is only as wide as the name, with the › after it (spacesSidebar.css): the rest of the
+  // row opens the workspace too, for the pointer. The buttons carry the keyboard and AT.
+  const openHome = () => onOpenWorkspace({ workspaceId: workspace.id, backendConnectionId: connectionId });
   // The default home is never deleted: hiding it is the only way to take a workspace out of Spaces.
   const sections = [{ items: [hidden
     ? { id: 'show', label: 'Show in Pages', run: () => onSetHidden(false) }
@@ -309,11 +299,12 @@ function WorkspaceRow({ workspace, connectionId, spaces, tone, open, run, propos
   return <>
     <div className="area-side__row is-strong is-split t-row-hover" aria-current={isCurrent ? 'page' : undefined} data-workspace={workspace.id} data-first-run={run?.state}
       data-hidden={hidden || undefined} data-menu-open={menu ? '' : undefined} data-context-target=""
+      onClick={(event) => { if (!(event.target as Element).closest('button')) openHome(); }}
       onContextMenu={(event) => { event.preventDefault(); setMenu({ x: event.clientX, y: event.clientY }); }}>
       {hasChildren
         ? <button type="button" className="area-side__twist" aria-expanded={open} aria-label={`${open ? 'Collapse' : 'Expand'} ${workspace.name}`} onClick={onToggle}><ChevronRightIcon size="sm" aria-hidden="true" /></button>
         : <span className="area-side__twist" aria-hidden="true" />}
-      <button type="button" className="area-side__main" onClick={() => onOpenWorkspace({ workspaceId: workspace.id, backendConnectionId: connectionId })}>
+      <button type="button" className="area-side__main" onClick={openHome}>
         <span className="area-side__dot" data-tone={tone} aria-hidden="true" />
         <span className="area-side__label">{workspace.name}</span>
         <WorkspaceFirstRunBadge run={run} />

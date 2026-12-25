@@ -178,11 +178,11 @@ function localCommandText(content: unknown): string {
 
 /** A result's own account of why it failed; the SDK documents none of it as safe to show unbounded. */
 /**
- * The CLI's note, on resume, that a script from the process before has no
- * result: Michi released that process (idle or restart). Normal cleanup, not a
- * notice for the user; the model still gets the lost result.
+ * The CLI's note that a Code Mode script threw, was stopped, or was lost with
+ * the process before. A step of the model's own work, not a notice for the
+ * user: the model gets the same error and carries on.
  */
-const LOST_SCRIPT_NOTICE = /^\s*Code that Claude ran failed with this error: Lost: /;
+const SCRIPT_NOTICE = /^\s*Code that Claude ran (?:failed with this error: |was stopped before it finished\.)/;
 
 function claudeResultErrorText(env: ClaudeEnvelope): string {
   const subtype = typeof env['subtype'] === 'string' ? env['subtype'] : '';
@@ -555,7 +555,7 @@ export function createTranslator(emit: (ev: NormalizedEvent) => void, options: T
         // The SDK uses these banners for visible runtime warnings, including
         // model restrictions. Preserve their text without inferring model state.
         if (env['level'] === 'warning' && env['isMeta'] !== true
-          && typeof content === 'string' && content.trim() && !LOST_SCRIPT_NOTICE.test(content)) {
+          && typeof content === 'string' && content.trim() && !SCRIPT_NOTICE.test(content)) {
           emit({ kind: 'warning', source: 'claude-cli', category: 'runtime', code: subtype, message: content });
         }
         return;

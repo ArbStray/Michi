@@ -42,10 +42,7 @@ vi.mock('./pages/Scheduled', async () => {
 });
 vi.mock('./pages/settings/AppearancePane', () => ({ AppearancePane: () => <div>Appearance pane</div> }));
 vi.mock('./pages/settings/ModelPane', () => ({ ModelPane: () => <div>Model pane</div> }));
-vi.mock('./scheduled/useScheduledJobs', () => {
-  const snapshot = () => ({ jobs: [{ id: 'job-1', name: 'Digest', workspaceId: 'w1', activeRunId: null, schedule: { kind: 'every', everySeconds: 3600 } }], loading: false, unavailable: false });
-  return { useScheduledJobs: snapshot, useScheduledJobsSnapshot: snapshot };
-});
+vi.mock('./scheduled/useScheduledJobs', async (orig) => ({ ...await orig<any>(), useScheduledJobs: () => ({ jobs: [{ id: 'job-1', name: 'Digest', workspaceId: 'w1', activeRunId: null, schedule: { kind: 'every', everySeconds: 3600 } }], loading: false, unavailable: false }) }));
 vi.mock('../../state/pages/useSpaces', () => ({ useSpaces: () => ({ spaces: [], status: 'ready', error: null, refresh: vi.fn() }) }));
 vi.mock('../../state/chatStore', async () => {
   const actual = await vi.importActual<any>('../../state/chatStore');
@@ -240,13 +237,17 @@ describe('TerminalShell in a narrow window', () => {
     fireEvent.click(toggle());
     const drawer = document.querySelector('aside.terminal-sidebar')!;
     expect(document.activeElement).toBe(drawer);
-    expect(page.hasAttribute('inert')).toBe(true);
+    // Inert once the drawer is in: restyling the page in the frame the slide
+    // starts would hold the slide back. The scrim takes the taps until then.
+    expect(page.hasAttribute('inert')).toBe(false);
+    await waitFor(() => expect(page.hasAttribute('inert')).toBe(true));
     fireEvent.keyDown(window, { key: 'Tab', shiftKey: true });
     expect(drawer.contains(document.activeElement) && document.activeElement !== drawer).toBe(true);
     act(() => backTarget()?.back());
     expect(document.activeElement).toBe(toggle());
-    expect(page.hasAttribute('inert')).toBe(false);
     await waitFor(() => expect(areas()).toBeNull());
+    // Live again once the drawer is out.
+    await waitFor(() => expect(page.hasAttribute('inert')).toBe(false));
   });
 
   it('says the Dashboard is covered while the panel or the drawer lies over it', async () => {
@@ -262,10 +263,10 @@ describe('TerminalShell in a narrow window', () => {
     expect(isDashboardUncovered()).toBe(true);
     fireEvent.click(toggle());
     expect(areas()).toBeTruthy();
-    expect(isDashboardUncovered(), 'under the drawer').toBe(false);
+    await waitFor(() => expect(isDashboardUncovered(), 'under the drawer').toBe(false));
     act(() => backTarget()?.back());
     await waitFor(() => expect(areas()).toBeNull());
-    expect(isDashboardUncovered()).toBe(true);
+    await waitFor(() => expect(isDashboardUncovered()).toBe(true));
   });
 
   it('opens the drawer over the panel, which a dismissal keeps and a choice in the drawer closes', async () => {

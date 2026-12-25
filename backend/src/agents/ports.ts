@@ -26,7 +26,9 @@ export interface WorkspaceRowLike {
  *  the implementation (Michi: SQLite; a new project: memory/JSON/etc.). */
 export interface HistoryStore {
   getNode(id: string): NodeRowLike | null;
-  listMessages(nodeId: string): MessageRowLike[];
+  listMessages(nodeId: string, userId?: string): MessageRowLike[];
+  /** Durable parent prefix at a branch edge; undefined means no saved boundary. */
+  getBranchHistory?(childNodeId: string, parentNodeId: string, userId?: string): MessageRowLike[] | undefined;
   getWorkspace(id: string, userId?: string): WorkspaceRowLike | null;
   getWorkspaceInstructions(workspaceId: string): string | null;
   /**

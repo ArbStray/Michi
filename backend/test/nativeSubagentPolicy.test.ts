@@ -22,21 +22,21 @@ describe('Claude\'s own subagents under the delegation policy', () => {
       assert.match(fields.access.description!, /ignored files such as mocks/);
       assert.match(fields.writable.description!, /worktree or folder/);
     }
-    const policy = agentRunToolDefinition('propose_delegation_policy', true).parameters.object.policy.type;
-    assert.ok(typeof policy === 'object' && 'object' in policy);
-    const rules = policy.object.rules.type;
-    assert.ok(typeof rules === 'object' && 'array' in rules);
-    assert.ok(typeof rules.array === 'object' && 'object' in rules.array);
-    assert.deepEqual(rules.array.object.access.enum, ['read', 'worktree', 'folder', 'full']);
-    assert.match(rules.array.object.worktreeBase.description!, /placed in a worktree/);
+    // A chat proposes one rule change: {upsert: rule} or {remove: taskClass}.
+    const change = agentRunToolDefinition('propose_delegation_policy', true).parameters.object.change.type;
+    assert.ok(typeof change === 'object' && 'anyOf' in change);
+    const upsert = change.anyOf[0];
+    assert.ok(typeof upsert === 'object' && 'object' in upsert);
+    const rule = upsert.object.upsert.type;
+    assert.ok(typeof rule === 'object' && 'object' in rule);
+    assert.deepEqual(rule.object.access.enum, ['read', 'worktree', 'folder', 'full']);
+    assert.match(rule.object.worktreeBase.description!, /head starts from the last commit/);
   });
 
-  test('the policy tool identifies where redirect is enforced', () => {
-    const policy = agentRunToolDefinition('propose_delegation_policy', true).parameters.object.policy.type;
-    assert.ok(typeof policy === 'object' && 'object' in policy);
-    const description = policy.object.nativeSubagents.description ?? '';
-    assert.match(description, /Claude blocks Agent and Task/);
-    assert.match(description, /Other runtimes receive instructions/);
+  test('the policy tool leaves the built-in subagent mode to Settings', () => {
+    const definition = agentRunToolDefinition('propose_delegation_policy', true);
+    assert.equal('nativeSubagents' in definition.parameters.object, false);
+    assert.match(definition.description, /Built-in subagent mode and limits are set only in Settings › Delegation/);
   });
 
   test('a chat whose policy says redirect is pointed to spawn_agent with its task classes', () => {

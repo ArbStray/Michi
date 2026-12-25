@@ -130,6 +130,17 @@ test('chat crash recovery refreshes overview instructions and preserves disabled
   assert.equal(session.needsRecovery(), false);
 });
 
+test('recovery of a Bot task keeps the instructions its session was opened with', async (t) => {
+  const { runtime: value, client } = runtime(t);
+  const session = await value.newSession({ sessionId: 'bot-task-recovery', cwd: '/tmp', model: 'test-model', enableFollowUps: false,
+    toolProfile: { capabilitySnapshot: { bot: { layer: 'task', instructions: 'You are the release Bot.' } } } }) as CodexSession;
+  session.markCrashed('injected transport loss');
+  await (value as any).recoverSession(session);
+  const instructions = (method: string) => String(client.calls.find((call) => call.method === method)!.params.developerInstructions);
+  assert.match(instructions('thread/start'), /^You are the release Bot\./);
+  assert.equal(instructions('thread/resume'), instructions('thread/start'));
+});
+
 test('queued recovery waiters serialize and each resumes its original thread', async (t) => {
   const { runtime: value, client } = runtime(t);
   const sessions = await Promise.all(['a', 'b', 'c'].map((id) => create(value, id)));
@@ -511,6 +522,39 @@ test('a turn/start the app-server answers with an error fails that message only:
   complete(client, session);
   assert.equal((await next).at(-1)?.kind, 'turn_end');
   assert.deepEqual(client.calls.filter((call) => call.method === 'shutdown' || call.method === 'thread/resume'), []);
+});
+
+test('the first-turn context goes with the first message the app-server may have taken, and only that one', async (t) => {
+  const { runtime: value, client } = runtime(t);
+  const session = await value.newSession({ ...options('first-turn'), bootstrapInstructions: 'FIRST-TURN-ONLY' }) as CodexSession;
+  const reminder = t.mock.method((session as any).host.prompt, 'followUpsTurnReminder', () => { void session.cancel(); return ''; });
+  assert.equal((await drain(session.send('stopped while it was prepared'))).at(-1)?.kind, 'turn_end');
+  reminder.mock.restore();
+  client.respond = ({ method }) => method === 'turn/start' ? Promise.reject(new CodexRpcError('turn/start', -32600, 'input too long')) : undefined;
+  await assert.rejects(drain(session.send('refused')), /input too long/);
+  client.respond = undefined;
+  for (const text of ['taken', 'later']) {
+    const events = drain(session.send(text));
+    await tick();
+    complete(client, session);
+    await events;
+  }
+  const sent = client.calls.filter((call) => call.method === 'turn/start').map((call) => (call.params.input as Array<{ text: string }>)[0].text);
+  assert.deepEqual(sent.map((text) => text.includes('FIRST-TURN-ONLY')), [true, true, false]);
+});
+
+test('the first-turn context is not sent again after a turn/start that got no answer', async (t) => {
+  const { runtime: value, client } = runtime(t);
+  const session = await value.newSession({ ...options('first-unknown'), bootstrapInstructions: 'FIRST-TURN-ONLY' }) as CodexSession;
+  client.respond = ({ method }) => method === 'turn/start' ? Promise.reject(new CodexRpcTimeoutError('no response')) : undefined;
+  await assert.rejects(drain(session.send('lost')), /no response/);
+  client.respond = undefined;
+  const next = drain(session.send('next'));
+  while (client.calls.filter((call) => call.method === 'turn/start').length < 2) await tick();
+  complete(client, session);
+  await next;
+  const sent = client.calls.filter((call) => call.method === 'turn/start').map((call) => (call.params.input as Array<{ text: string }>)[0].text);
+  assert.deepEqual(sent.map((text) => text.includes('FIRST-TURN-ONLY')), [true, false]);
 });
 
 test('a turn/start that times out still restarts the app-server before the next message: the turn may have started', async (t) => {

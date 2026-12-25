@@ -80,7 +80,7 @@ Confirm effective global/per-chat permissions and that an actual tool request oc
 
 In Crew, missing sessionApproval is incomplete setup and blocks new turns. Follow `crew`, including enabled App, required consent and approved Stub / Routed command.
 
-A turn your agent sent (for example a follow-up it sent into the chat, or a conversation it started that you have not written in) is started by Michi: a dangerous call there, such as a push, a deploy, a code review comment or an email, asks on a card with only Deny and Allow once whatever the chat's mode or grants, and everything else runs without asking. A turn you sent follows the chat's mode, whatever it read. See **What asks in turns started by Michi** in `permissions`.
+A turn your agent sent (for example a follow-up it sent into the chat, or a conversation it started that you have not written in) is started by Michi. In a chat in Ask, a dangerous call there, such as a push, a deploy, a code review comment or an email, asks on a card with only Deny and Allow once whatever the chat's grants, and so does starting an Agent Run or a branch; everything else runs without asking. In Trust and YOLO nothing there asks. A turn you sent follows the chat's mode, whatever it read. See **What asks in turns started by Michi** in `permissions`.
 
 Trust does not install tools, supply credentials or override an upstream denial/sandbox. Consult `permissions` for grant lifetimes and revocation. An Ask User question is a separate interaction and still needs an answer.
 

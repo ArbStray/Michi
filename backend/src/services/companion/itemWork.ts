@@ -65,11 +65,11 @@ interface CompanionStartedWork {
 interface CompanionItemWorkDeps {
   /**
    * Starts an ordinary conversation in one of the user's workspaces on the
-   * user's own runtime settings, with `text` as its first message, that Michi
-   * does not follow. Resolves once the conversation exists, before its
+   * user's settings or the taskClass rule, with `text` as its first message.
+   * Michi does not follow it. Resolves once the conversation exists, before its
    * session opens (`begun`). Rejects with a user-safe message.
    */
-  startConversation?(input: { workspaceId: string; title: string; text: string; startedFrom: StartedFromSource }): Promise<CompanionStartedWork>;
+  startConversation?(input: { workspaceId: string; title: string; text: string; startedFrom: StartedFromSource; taskClass?: 'review' }): Promise<CompanionStartedWork>;
   events?: Pick<CompanionEventBus, 'emitChanged'>;
 }
 
@@ -169,6 +169,7 @@ export async function startItemWork(input: StartItemWorkInput): Promise<Companio
   try {
     started = await start({
       workspaceId: workspace.id, title: intent.title, text,
+      ...(intent.id === 'review' || intent.id === 'self_review' ? { taskClass: 'review' as const } : {}),
       // Its first message names Today: Michi's own step, or the user's ✦.
       startedFrom: { kind: 'today', itemId: item.id, auto: input.origin === 'prework' },
     });

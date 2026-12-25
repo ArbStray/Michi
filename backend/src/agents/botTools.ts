@@ -58,7 +58,7 @@ export const isBotTool = (name: string): boolean => BOT_TOOLS.some(tool => tool.
 const MAIN_EXTRAS = new Set(['memory_search', 'memory_save', 'michi_docs']);
 const ORCHESTRATION = new Set([
   'send_to_thread', 'spawn_branches', 'manage_threads', 'propose_multi_model_plan',
-  'list_workflows', 'propose_workflow', 'run_workflow', 'propose_delegation_policy',
+  'list_workflows', 'propose_workflow', 'run_workflow', 'save_workflow', 'propose_delegation_policy',
 ]);
 
 /** One policy for listing and executing, regardless of runtime or permission tier. */

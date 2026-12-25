@@ -26,7 +26,8 @@ export function sourceMeta(source: AnyQuoteSource | undefined, version: boolean)
   return `${name} · ${source.snapshot?.contentHash.slice(0, 8) || 'version unknown'}`;
 }
 
-function clipped(el: HTMLElement): boolean {
+/** Whether an element cuts its text. */
+export function clipped(el: HTMLElement): boolean {
   return el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1;
 }
 

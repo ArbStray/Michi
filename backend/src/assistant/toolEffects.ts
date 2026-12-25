@@ -59,7 +59,7 @@ const ENTRIES: readonly Entry[] = [
     'list_pages', 'read_page', 'preview_page', 'read_database', 'read_home', 'list_page_components', 'read_page_component', 'list_tasks',
   ]),
   ...of('michi_write', 'work', [
-    'update_settings', 'update_workspace_instructions', 'update_user_instructions', 'edit_skill', 'edit_custom_agent', 'manage_threads', 'edit_page', 'create_page', 'create_database', 'configure_database', 'edit_database', 'edit_home',
+    'update_settings', 'update_workspace_instructions', 'update_user_instructions', 'edit_skill', 'edit_custom_agent', 'save_workflow', 'manage_threads', 'edit_page', 'create_page', 'create_database', 'configure_database', 'edit_database', 'edit_home',
     'save_page_component', 'configure_database_view', 'open_task_database', 'layout_rules',
     'judge_approval',
   ]),
@@ -116,7 +116,10 @@ const ENTRIES: readonly Entry[] = [
 /** What each Michi tool does to the world. */
 export const MICHI_TOOL_EFFECTS: Readonly<Record<string, MichiToolEffect>> = Object.freeze(Object.fromEntries(ENTRIES.map(([name, effect]) => [name, effect])));
 
-/** How each Michi tool's call reads in a finished reply. */
+/**
+ * How each Michi tool's call reads in a finished reply. The frontend reads shared's MICHI_NOT_WORK_TOOL_ROLES; a test holds the two equal.
+ * @testonly
+ */
 export const MICHI_TOOL_REPLY_ROLES: Readonly<Record<string, MichiReplyRole>> = Object.freeze(Object.fromEntries(ENTRIES.map(([name, , role]) => [name, role])));
 
 /** A tool's class, or null for a name this register does not know (it reaches no catalog). */

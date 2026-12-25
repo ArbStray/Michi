@@ -17,6 +17,53 @@ function makeNode(over: Partial<ChatNodeState> = {}): ChatNodeState {
   };
 }
 
+describe('deferred model selection', () => {
+  const initial = () => ({ n1: makeNode({ runtimeId: 'claude', modelId: 'sonnet', reasoning: 'low', activeTurnId: 'running' }) });
+  const selection = { currentModelId: 'sonnet', reasoning: 'low' as const,
+    pendingModelChange: { runtimeId: 'claude', modelId: 'opus', reasoning: 'high' as const, source: 'user' as const } };
+
+  it('adopts the save response without changing the reply binding or stream identity', () => {
+    const before = initial();
+    const after = reduceNodes(before, { type: 'model-selection-saved', nodeId: 'n1', runtimeId: 'claude', selection });
+    expect(after.n1).toMatchObject({ modelId: 'sonnet', reasoning: 'low', status: 'streaming', activeTurnId: 'running',
+      nextModelSelection: { modelId: 'opus', reasoning: 'high' } });
+    expect(after.n1.messages).toBe(before.n1.messages);
+  });
+
+  it('clears the next choice when the saved selection returns to the running one', () => {
+    const pending = reduceNodes(initial(), { type: 'model-selection-saved', nodeId: 'n1', runtimeId: 'claude', selection });
+    const cleared = reduceNodes(pending, { type: 'model-selection-saved', nodeId: 'n1', runtimeId: 'claude',
+      selection: { ...selection, pendingModelChange: null } });
+    expect(cleared.n1.nextModelSelection).toEqual({ runtimeId: 'claude', modelId: 'sonnet', reasoning: 'low' });
+  });
+
+  it('ignores a late save response after this node changes runtime', () => {
+    const before = { n1: makeNode({ runtimeId: 'codex', modelId: 'gpt', activeTurnId: 'new-turn' }) };
+    expect(reduceNodes(before, { type: 'model-selection-saved', nodeId: 'n1', runtimeId: 'claude', selection })).toBe(before);
+  });
+
+  it('learns the pending choice on session attachment and its application on rebind', () => {
+    const attached = reduceNodes(initial(), { type: 'bind-chat', nodeId: 'n1', runtimeId: 'claude',
+      modelId: 'sonnet', reasoning: 'low', pendingModelChange: selection.pendingModelChange });
+    expect(attached.n1.nextModelSelection?.modelId).toBe('opus');
+    const applied = reduceNodes(attached, { type: 'bind-chat', nodeId: 'n1', runtimeId: 'claude',
+      modelId: 'opus', reasoning: 'high', pendingModelChange: null });
+    expect(applied.n1.nextModelSelection).toEqual({ runtimeId: 'claude', modelId: 'opus', reasoning: 'high' });
+    const defaults = reduceNodes(applied, { type: 'bind-chat', nodeId: 'n1', runtimeId: 'claude',
+      modelId: null, reasoning: null, pendingModelChange: null });
+    expect(defaults.n1.nextModelSelection).toEqual({ runtimeId: 'claude', modelId: null, reasoning: null });
+  });
+});
+
+describe('reduceNodes bind-chat mode', () => {
+  it("keeps the chat's mode when its session reports none, and drops another runtime's", () => {
+    const planning = { n1: makeNode({ runtimeId: 'claude', currentModeId: 'plan' }) };
+    expect(reduceNodes(planning, { type: 'bind-chat', nodeId: 'n1', runtimeId: 'claude', currentModeId: null }).n1.currentModeId).toBe('plan');
+    expect(reduceNodes(planning, { type: 'bind-chat', nodeId: 'n1', runtimeId: 'codex', currentModeId: null }).n1.currentModeId).toBeNull();
+    expect(reduceNodes(planning, { type: 'bind-chat', nodeId: 'n1', runtimeId: 'kiro', currentModeId: 'vibe' }).n1.currentModeId).toBe('vibe');
+  });
+});
+
 describe('reduceNodes main-response titles', () => {
   function firstTurn() {
     return reduceNodes({ n1: makeNode({ runtimeId: 'claude', messages: [], status: 'idle' }) }, {

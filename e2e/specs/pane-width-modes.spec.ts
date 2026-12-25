@@ -28,6 +28,8 @@ async function measurements(page: Page) {
     const captions = document.querySelector<HTMLElement>('[data-pane-captions]')!;
     return {
       available: strip.clientWidth,
+      // Panes stand apart by the strip's gap (--term-dashboard-gap, the 1px of their line since 2026-12-23).
+      gap: parseFloat(getComputedStyle(strip).columnGap) || 0,
       widths: Array.from(strip.querySelectorAll<HTMLElement>(':scope > [data-node-id]')).map(el => el.getBoundingClientRect().width),
       captionWidths: Array.from(captions.children).map(el => el.getBoundingClientRect().width),
       lefts: Array.from(strip.querySelectorAll<HTMLElement>(':scope > [data-node-id]')).map(el => el.getBoundingClientRect().left),
@@ -69,8 +71,8 @@ async function setMode(page: Page, mode: Mode) {
 async function assertWidths(page: Page, mode: Mode, count: number) {
   await expect(panes(page)).toHaveCount(count);
   await expect.poll(async () => {
-    const { available, widths, captionWidths, lefts, captionLefts } = await measurements(page);
-    const expected = count === 1 ? available : mode === 'half' || (mode === 'adaptive' && count === 2) ? available / 2 : Math.min(800, available);
+    const { available, gap, widths, captionWidths, lefts, captionLefts } = await measurements(page);
+    const expected = count === 1 ? available : mode === 'half' || (mode === 'adaptive' && count === 2) ? (available - gap) / 2 : Math.min(800, available);
     return widths.every(width => Math.abs(width - expected) < 1)
       && captionWidths.every((width, i) => Math.abs(width - widths[i]) < 1)
       && captionLefts.every((left, i) => Math.abs(left - lefts[i]) < 2);
@@ -80,7 +82,8 @@ async function assertWidths(page: Page, mode: Mode, count: number) {
 async function closeFocused(page: Page) {
   await page.evaluate(() => {
     (document.activeElement as HTMLElement | null)?.blur();
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'w', ctrlKey: true, bubbles: true, cancelable: true }));
+    const mac = /Mac|iPod|iPhone|iPad/.test(navigator.platform);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'w', ctrlKey: !mac, metaKey: mac, bubbles: true, cancelable: true }));
   });
 }
 
@@ -501,7 +504,8 @@ test.describe('pane width modes', () => {
       const strip = document.querySelector<HTMLElement>('.terminal-dashboard')!;
       const el = [...strip.querySelectorAll<HTMLElement>(':scope > [data-node-id]')].at(-1)!;
       (document.activeElement as HTMLElement | null)?.blur();
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'w', ctrlKey: true, bubbles: true, cancelable: true }));
+      const mac = /Mac|iPod|iPhone|iPad/.test(navigator.platform);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'w', ctrlKey: !mac, metaKey: mac, bubbles: true, cancelable: true }));
       const samples = [];
       for (let i = 0; i < 12; i++) {
         await new Promise(requestAnimationFrame);

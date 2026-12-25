@@ -1,3 +1,5 @@
+import { UnsentContext, UnsentStore } from './unsent';
+import { finalAnswerText } from 'michi-shared';
 import { clearTerminalPaste, terminalHasExited } from './terminalPaste';
 import { filePreviewKind } from '../lib/filePreviewKind';
 import { CHAT_SETTINGS_CHANGED_EVENT } from 'michi-shared';
@@ -34,7 +36,7 @@ import { declineAutoContinue as declineAutoContinueRequest } from '../services/a
 import { createBackgroundTurnTransport } from './backgroundTurnTransport';
 import { requireRunningWorkConnections } from './runningWorkStore';
 import type { ReplayGapInstall } from '../services/api/stream';
-import { assistantPersistenceContent, visibleMessageText } from './assistantBlocks';
+import { visibleMessageText } from './assistantBlocks';
 import * as perf from '../services/perf';
 import { startupMarkOnce } from '../services/startupTrace';
 import { TreePrefetchContext } from './treePrefetch';
@@ -378,7 +380,15 @@ interface WorkspaceSnapshotActions {
 
 type ExtendedChatContextValue = ChatContextValue & AgentRunPaneActions;
 type ExtendedChatActionsValue = ChatActionsValue & AgentRunPaneActions & WorkspaceSnapshotActions & MessageHistoryActions
-  & BackgroundCatchUpActions & { prewarmSession: (nodeId: string) => void };
+  & BackgroundCatchUpActions & {
+    prewarmSession: (nodeId: string) => void;
+    /**
+     * Something in this window follows the node (a pane, a card, the
+     * running-work list) or is changing it (a send, a command, a replay, a
+     * draft not saved yet): its messages must stay (conversationRetention.ts).
+     */
+    nodeInUse: (nodeId: string) => boolean;
+  };
 
 const ChatContext = createContext<ExtendedChatContextValue | null>(null);
 
@@ -475,6 +485,21 @@ function linkedPeersOf(
     else if (e.target === nodeId) out.push(e.source);
   }
   return out;
+}
+
+/**
+ * The trashed nodes, sorted and joined. In a hook of its own because no
+ * closure in ChatProvider may capture `nodes`: all of a render's closures
+ * share one scope, so the callbacks memoized from an earlier render would keep
+ * that render's whole map, with every message then loaded, for as long as
+ * they last. They read nodesRef instead.
+ */
+function useDeletedNodeIdsKey(nodes: Record<string, ChatNodeState>): string {
+  return useMemo(() => {
+    const ids: string[] = [];
+    for (const id in nodes) if (nodes[id]?.deletedAt) ids.push(id);
+    return ids.sort().join(',');
+  }, [nodes]);
 }
 
 export function ChatProvider({ children, userId }: { children: React.ReactNode; userId?: string }) {
@@ -799,11 +824,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
   // ChatProvider's render (which already commits per RAF frame while
   // streaming), adding only an allocation-free O(nodeCount) read loop — not the
   // channel-mutating per-chunk work the structural fast-path guards against.
-  const deletedIdsKey = useMemo(() => {
-    const ids: string[] = [];
-    for (const id in nodes) if (nodes[id]?.deletedAt) ids.push(id);
-    return ids.sort().join(',');
-  }, [nodes]);
+  const deletedIdsKey = useDeletedNodeIdsKey(nodes);
   useEffect(() => {
     if (!deletedIdsKey) return;
     prunePaneIds(new Set(deletedIdsKey.split(',')));
@@ -864,7 +885,6 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
   const sendMessageRef = useRef<(nodeId: string, text: string, meta?: UserSendMeta) => void>(() => {});
 
   const nodesRef = useRef(nodes);
-  const prewarmSession = useSessionPrewarm(nodesRef, boundSessionsRef, boundSessionAtRef);
   // A person's queued messages keep their place ahead of agent turns queued on the chat (personWaitingBeacon).
   usePersonWaitingBeacon(nodes);
   // Draft edits keep structural subscribers quiet, but still need durable saves.
@@ -946,6 +966,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
     }),
     [],
   );
+  const prewarmSession = useSessionPrewarm(nodeStore.getNode, boundSessionsRef, boundSessionAtRef);
 
   const prefsRef = useRef(prefs);
   useEffect(() => { prefsRef.current = prefs; }, [prefs]);
@@ -1250,7 +1271,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
   const { prefetchNode: prefetchTreeForNode, ensureNodeMessages } = useLazyTreeMessages({ hydrated, activeProjectId, projects, nodesRef, dispatch, reconnectStreamingRef: reconnectStreamingNodeRef, requests: treeMessageRequestsRef.current });
   // Then the threads the sidebar and Home show: their newest messages, read at idle.
   useSidebarPreload({ hydrated, projects, activeProjectId, prefs, nodesRef, dispatch, requests: treeMessageRequestsRef.current, noteRemotePage: noteRemoteTreePage });
-  const { loadOlderMessages, loadOlderUntil, ensureCompleteHistory } = useMessageHistory(nodesRef, projectsRef, dispatch, reconnectStreamingNodeRef);
+  const { loadOlderMessages, loadOlderUntil, ensureCompleteHistory, completing: completingHistory } = useMessageHistory(nodesRef, projectsRef, dispatch, reconnectStreamingNodeRef);
   const deferredToolCallsRef = useRef<DeferredToolCalls | null>(null);
   if (!deferredToolCallsRef.current) {
     deferredToolCallsRef.current = new DeferredToolCalls({
@@ -1270,6 +1291,10 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
   const nodeBusy = useCallback((nodeId: string) => !!cancelFns.current[nodeId] || commandsInFlightRef.current.has(nodeId), []);
   /** A send has left the composer: it may still be waiting, with nothing in the node yet. */
   const sendUnderway = useCallback((nodeId: string) => !!cancelFns.current[nodeId] || preparingSends.current.has(nodeId), []);
+  // A waiting send, an export or a digest reads other nodes' histories when it goes on: all stay until it did.
+  const nodeInUse = useCallback((nodeId: string) => nodeSubscribersRef.current.has(nodeId) || nodeBusy(nodeId)
+    || recoveredForegroundReplayRef.current.has(nodeId) || dirtyDraftNodeIdsRef.current.has(nodeId)
+    || preparingSends.current.size > 0 || completingHistory(), [nodeBusy, completingHistory]);
 
   /** Put what a backend read brings in into the store: it is already durable, so never written back. */
   const commitBackendInstall = useCallback((result: {
@@ -1452,9 +1477,11 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
         onReplayGap: reconcileBackgroundGap,
         resyncFor: ({ chatId, nodeId, turnId, seq }) => {
           const node = chatId ? nodeForChat(chatId, nodeId) : undefined;
-          // A chat this window does not hold is discovered; one it streams in
-          // the foreground is that stream's.
-          if (!node || !turnId || typeof seq !== 'number' || cancelFns.current[node.nodeId]) return false;
+          // A chat this window does not hold is discovered. A turn it streams
+          // itself never gets here (stream.ts locallyOwnedTurns); its Stop on
+          // the node says nothing about this turn, which may be a self-turn
+          // whose reattach the backend is about to refuse.
+          if (!node || !turnId || typeof seq !== 'number') return false;
           const next = nextTurnSeq(node, turnId);
           if (seq <= next) return false;
           const hole = `${chatId}\u0000${turnId}\u0000${next}`;
@@ -2087,13 +2114,18 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
     }, 0);
   }, [dispatch]);
 
-  const handleTurnEnd = useCallback((reason: TurnEndReason, endedNodeId: string) => {
+  /**
+   * `neverSent`: the send failed before its prompt left (startStream). No
+   * session took it, so the history binding stands and the retry uploads no
+   * transcript holding the message the backend never got.
+   */
+  const handleTurnEnd = useCallback((reason: TurnEndReason, endedNodeId: string, neverSent = false) => {
     const ended = nodesRef.current[endedNodeId];
     // The visible answer can finish before its hidden runtime tail. If a new
     // foreground turn has already started, that older terminal callback must
     // not consume the new turn's queue or invalidate its session binding.
     if (!ended || ended.status === 'streaming') return;
-    if (reason === 'error') {
+    if (reason === 'error' && !neverSent) {
       boundSessionsRef.current.delete(endedNodeId);
     }
     // A turn in the agent's conversation ended: what it changed (a runtime switch, layout rules,
@@ -2376,6 +2408,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
           artifactCount,
           priorMessages: priorMessagesForResume,
           manualModelSelection: binding?.manualModelSelection,
+          branchSelection: meta?.branchSelection,
           runtimeId: binding?.runtimeId ?? n.runtimeId,
           providerId: binding?.providerId ?? n.providerId,
           modelId: binding?.modelId ?? n.modelId,
@@ -2437,7 +2470,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
           const ensured = await ensureRuntimeSession();
           dispatch({ type: 'bind-chat', nodeId, currentModeId: ensured.currentModeId,
             runtimeId: ensured.runtimeId, providerId: ensured.providerId,
-            modelId: ensured.modelId, reasoning: ensured.reasoning });
+            modelId: ensured.modelId, reasoning: ensured.reasoning, pendingModelChange: ensured.pendingModelChange });
           if (ensured.sessionState) dispatch({ type: 'session-state', nodeId, state: ensured.sessionState });
           boundSessionsRef.current.add(nodeId);
           boundSessionAtRef.current.set(nodeId, Date.now());
@@ -2528,6 +2561,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
           providerId: ensured.providerId,
           modelId: ensured.modelId,
           reasoning: ensured.reasoning,
+          pendingModelChange: ensured.pendingModelChange,
         });
         if (ensured.sessionState) dispatch({ type: 'session-state', nodeId, state: ensured.sessionState });
         boundSessionsRef.current.add(nodeId);
@@ -2571,6 +2605,8 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
           ...(branchCode === 'auth' || branchCode === 'login_required' ? { errorKind: branchCode } : {}),
         });
         delete assistantTextBufs.current[assistantId];
+        // It ends as a failed turn does: what was queued behind it waits for the user.
+        handleTurnEnd('error', nodeId, true);
         return;
       } finally {
         if (cancelFns.current[nodeId] === cancelSetup) delete cancelFns.current[nodeId];
@@ -2584,6 +2620,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       if (!chatId) {
         dispatch({ type: 'error', nodeId, assistantId, message: 'failed to bind chat session' });
         delete assistantTextBufs.current[assistantId];
+        handleTurnEnd('error', nodeId, true);
         return;
       }
 
@@ -2918,6 +2955,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       const lastUser = n.messages.findLast(message => message.role === 'user');
       void startStream(nodeId, prompt.text, undefined, {
         displayText: prompt.displayText,
+        keepDraft: true,
         ...binding,
         ...(lastUser ? { redoes: redoneSource(lastUser) } : {}),
       });
@@ -2943,10 +2981,13 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
     return {
       wire: appendAttachmentsSentinel(joinMessageParts(formatCommentsBlock(source.comments ?? []), quote ?? null, text, quoteSource), attachments),
       meta: {
+        keepDraft: true,
         quotedText: quote,
         ...(quote && quoteSource ? { quoteSource } : {}),
         attachments: attachments.length > 0 ? attachments.map((a) => ({ ...a })) : undefined,
         comments: source.comments,
+        // An answer to a card, changed or sent again, still answers it.
+        ...(source.blockAnswer ? { blockAnswer: source.blockAnswer } : {}),
         displayText: text,
         ...(mentions.length ? { mentions } : {}),
       },
@@ -3074,7 +3115,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
         const resent = resendTurnContext(nodeId, n.messages[fromIndex]);
         // The edit replaces the prose; the quote, attachments, review comments
         // and chats the message carried go with it again.
-        const { wire, meta } = edited ? resendOf(n, edited, newText) : { wire: newText, meta: {} };
+        const { wire, meta } = edited ? resendOf(n, edited, newText) : { wire: newText, meta: { keepDraft: true } };
         // A model/effort picked since applies, as it does to a retry.
         void resendFrom(n, fromIndex, wire, {
           ...meta,
@@ -3395,9 +3436,15 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
     const host = projectsRef.current.find((candidate) => candidate.id === activeProjectIdRef.current && !candidate.deletedAt);
     if (!host) throw new Error('No active workspace for the Page pane');
     const id = pagePaneId(page.backendConnectionId, page.workspaceId, page.pageId);
+    const focused = focusedPaneRef.current;
+    const shown = paneItemsRef.current[id];
+    const originChatNodeId = focused && host.activeTreeId && isFileFeedbackTargetValid({
+      backendConnectionId: host.backendConnectionId ?? LOCAL_BACKEND_CONNECTION_ID, projectId: host.id, treeId: host.activeTreeId, nodeId: focused,
+    }, projectsRef.current, nodesRef.current) ? focused : shown?.kind === 'page' ? shown.originChatNodeId : undefined;
     const item: PaneItem = {
       id,
       kind: 'page',
+      ...(originChatNodeId ? { originChatNodeId } : {}),
       projectId: host.id,
       treeId: host.activeTreeId,
       title: page.title?.trim() || 'Page',
@@ -3935,7 +3982,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
     // Even the focused pane: with the window in the background, nobody sees it finish.
     presentNodeAttention(nodeId, {
       kind: 'finished',
-      ...completionAttentionCopy(threadName || node?.title, last?.role === 'assistant' ? assistantPersistenceContent(last) : undefined),
+      ...completionAttentionCopy(threadName || node?.title, last?.role === 'assistant' ? finalAnswerText({ content: last.text, blocks: last.blocks, toolCalls: last.toolCalls }) : undefined),
       ...(companion ? { title: companionNoticeTitle('reply') } : {}),
       // A queued follow-up that already started makes "finished" untrue.
       isStillCurrent: () => {
@@ -4564,6 +4611,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
   const hotActions = useMemo<ExtendedChatActionsValue>(
     () => ({
       prewarmSession,
+      nodeInUse,
       loadOlderMessages,
       loadOlderUntil,
       ensureCompleteHistory,
@@ -4663,6 +4711,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
     }),
     [
       prewarmSession,
+      nodeInUse,
       loadOlderMessages,
       loadOlderUntil,
       ensureCompleteHistory,
@@ -4762,6 +4811,8 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
     ],
   );
 
+  const [unsent] = useState(() => new UnsentStore());
+
   return (
     <ChatNodeStoreContext.Provider value={nodeStore}>
       <ChatProjectsContext.Provider value={projectsValue}>
@@ -4771,7 +4822,9 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
               <NodeMessagesContext.Provider value={ensureNodeMessages}>
                 <DeferredToolCallsContext.Provider value={deferredToolCallsRef.current}>
                   <ChatContext.Provider value={value}>
-                    <NodeStatusIndexContext.Provider value={statusIndexRef.current}>{children}</NodeStatusIndexContext.Provider>
+                    <NodeStatusIndexContext.Provider value={statusIndexRef.current}>
+                      <UnsentContext.Provider value={unsent}>{children}</UnsentContext.Provider>
+                    </NodeStatusIndexContext.Provider>
                   </ChatContext.Provider>
                 </DeferredToolCallsContext.Provider>
               </NodeMessagesContext.Provider>
@@ -5111,7 +5164,7 @@ export interface AllChatEntry {
 }
 
 /**
- * Enumerate every non-deleted chat across every project. Foundation for cross-project
+ * Enumerate every non-deleted chat across every project that is not in Trash. Foundation for cross-project
  * surfaces (⌘K palette, global search). Returned unsorted — surfaces apply their own
  * ordering (Task 3 will add recency sort once a `lastInteractedAt` field lands on
  * ChatNodeState; today the field doesn't exist).
@@ -5122,6 +5175,7 @@ export function selectAllChats(state: {
 }): AllChatEntry[] {
   const out: AllChatEntry[] = [];
   for (const project of state.projects) {
+    if (project.deletedAt) continue;
     for (const chatId of project.chatIds) {
       const node = state.nodes[chatId];
       if (!node) continue;

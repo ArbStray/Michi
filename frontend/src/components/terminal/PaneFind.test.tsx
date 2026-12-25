@@ -115,8 +115,44 @@ describe('PaneFind', () => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
     delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+    vi.restoreAllMocks();
     highlights.clear();
     scrolled.length = 0;
+  });
+
+  /** jsdom lays nothing out: where a match's line ends, below (or above, negative) the transcript's top. */
+  const layRanges = (bottomOf: (range: Range) => number) => {
+    Object.defineProperty(Range.prototype, 'getBoundingClientRect', { configurable: true, value(this: Range) { return { bottom: bottomOf(this) } as DOMRect; } });
+  };
+  afterEach(() => { delete (Range.prototype as { getBoundingClientRect?: unknown }).getBoundingClientRect; });
+
+  it('starts after the matches of a long paragraph that are above the viewport edge', async () => {
+    const view = render(<Pane messages={[message('m1', 'user', 'michi one, michi two, michi three')]} />);
+    Object.defineProperty(view.container.querySelector('p')!, 'offsetHeight', { value: 900 });
+    layRanges((range) => (range.startOffset < 20 ? -30 : 40));
+    await search('michi');
+    expect(counter()).toBe('3 / 3');
+  });
+
+  it('starts in the block at the viewport edge and Enter visits it before advancing', async () => {
+    const view = render(<Pane messages={[question, answer]} />);
+    const frames = view.container.querySelectorAll<HTMLElement>('[data-msg-id]');
+    const first = frames[0].querySelector<HTMLElement>('p')!;
+    const second = frames[1].querySelector<HTMLElement>('p')!;
+    Object.defineProperty(first, 'offsetHeight', { value: 30 });
+    Object.defineProperty(second, 'offsetHeight', { value: 30 });
+    layRanges((range) => (first.contains(range.startContainer) ? -20 : 20));
+    await search('michi');
+    expect(counter()).toBe('2 / 2');
+    expect(highlights.get('pane-find-active')?.ranges).toEqual([painted()[1]]);
+    expect(scrolled).toEqual([]);
+    fireEvent.keyDown(input(), { key: 'Enter' });
+    expect(counter()).toBe('2 / 2');
+    expect(scrolled.at(-1)?.textContent).toBe(answer.text);
+    fireEvent.keyDown(input(), { key: 'Enter' });
+    expect(counter()).toBe('1 / 2');
+    view.rerender(<Pane messages={[question, answer]} open={false} />);
+    expect(highlights.has('pane-find-active')).toBe(false);
   });
 
   it('returns null when open is false', () => {
@@ -162,6 +198,7 @@ describe('PaneFind', () => {
   it('moves through the painted hits on Enter, scrolling to each and flashing nothing', async () => {
     render(<Pane messages={[question, answer]} />);
     await search('michi');
+    fireEvent.keyDown(input(), { key: 'Enter' }); // the first hit
     fireEvent.keyDown(input(), { key: 'Enter' });
     expect(counter()).toBe('2 / 2');
     expect(visitedHit().toString()).toBe('Michi');
@@ -226,6 +263,7 @@ describe('PaneFind', () => {
   it('keeps up with a streaming reply and keeps its place', async () => {
     const view = render(<Pane messages={[question, answer]} />);
     await search('michi');
+    fireEvent.keyDown(input(), { key: 'Enter' }); // the first hit
     fireEvent.keyDown(input(), { key: 'Enter' });
     expect(counter()).toBe('2 / 2');
 
@@ -262,6 +300,7 @@ describe('PaneFind', () => {
     const m = turn('a1', [answerBlock('p', said), ...tools.map((tool) => toolBlock(tool, said))], tools);
     const view = render(<FoldPane messages={[m]} />);
     await search('hoverbar');
+    fireEvent.keyDown(input(), { key: 'Enter' }); // the first hit
     fireEvent.keyDown(input(), { key: 'Enter' });
 
     expect(counter()).toBe('2 / 2');
@@ -298,7 +337,7 @@ describe('PaneFind', () => {
     expect(counter()).toBe('1 / 2');
     expect(painted().map(isShut)).toEqual([true, false]);
 
-    fireEvent.keyDown(input(), { key: 'Enter' }); // the answer
+    fireEvent.keyDown(input(), { key: 'Enter', shiftKey: true }); // the answer
     expect(isShut(visitedHit())).toBe(false);
     expect(work.getAttribute('aria-expanded')).toBe('false');
     fireEvent.keyDown(input(), { key: 'Enter' }); // wraps to the folded one
@@ -374,7 +413,7 @@ describe('PaneFind', () => {
     const view = render(<FoldPane messages={[live(tools)]} />);
     await search('hoverbar');
     expect(counter()).toBe('1 / 2');
-    fireEvent.keyDown(input(), { key: 'Enter' });
+    fireEvent.keyDown(input(), { key: 'Enter', shiftKey: true });
     expect(counter()).toBe('2 / 2');
     const visited = visitedHit();
 
@@ -443,6 +482,7 @@ describe('PaneFind', () => {
       const toggle = screen.getByRole('button', { name: 'Show more' });
       await search('hoverbar');
       expect(counter()).toBe('1 / 3');
+      fireEvent.keyDown(input(), { key: 'Enter' }); // the first hit
       fireEvent.keyDown(input(), { key: 'Enter' });
       expect(toggle.getAttribute('aria-expanded')).toBe('false');
       fireEvent.keyDown(input(), { key: 'Enter' });

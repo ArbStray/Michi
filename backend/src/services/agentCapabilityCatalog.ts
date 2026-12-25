@@ -37,6 +37,7 @@ function sha256(value: unknown): string {
 
 function paramSchema(spec: ParamSpec): JsonValue {
   if (typeof spec === 'string') return { type: spec };
+  if ('anyOf' in spec) return { anyOf: spec.anyOf.map(paramSchema) };
   if ('array' in spec) return { type: 'array', items: paramSchema(spec.array) };
   return {
     type: 'object',

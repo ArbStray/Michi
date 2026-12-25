@@ -32,9 +32,9 @@ import './workflowsSettings.css';
  * a card drawing its steps from meta (WorkflowShape.tsx) with how its last
  * ended run went; opening one shows its graph, that run on it, its limits
  * and script. Repo and personal ones say whether this version is trusted:
- * a trusted one runs without a plan card, typed as /name or picked by an
- * agent. A file changed since it was trusted shows a plan card again until
- * its changes are reviewed and trusted. This page is the only place trust
+ * an untrusted or changed repo file waits for Start. Personal and built-in
+ * templates start directly unless another approval rule applies. The
+ * Workflows need approval setting restores the saved-recipe trust rules. This page is the only place trust
  * changes.
  */
 

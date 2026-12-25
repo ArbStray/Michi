@@ -1,24 +1,27 @@
 /**
- * Design §9: whether a saved recipe runs without a plan card, and how this
- * run differs from the recipe (U19). A recipe the user trusted runs at once,
- * whether they typed `/name` or an agent chose it (run_workflow), with the
- * recipe's models, limits and argument defaults as defaults that this run's
- * values override. The plan card still comes, and says why (needsStart),
- * when any of these holds:
+ * Design §9, as the owner changed it on 2026-12-21: whether a workflow an
+ * agent proposes or runs starts at once or waits for Start on its plan card
+ * (needsStart says why), and how a recipe run differs from the recipe (U19).
+ * propose_workflow, run_workflow, `/name` and /compare all decide here.
  *
- * 1. the script is not a saved recipe (propose_workflow);
- * 2. the recipe is built in (its models are the agent's pick, not the user's);
- * 3. the file is not the version the user trusted, or a template it runs
- *    with workflow() is not (or is built in, or is not there), or it runs
- *    one whose name is known only when it runs;
- * 4. the turn read outside content (turnTrust.ts), or the user did not ask
+ * It starts at once unless one of these holds:
+ *
+ * 1. approval is required (Settings › Experimental › Workflows need
+ *    approval, or the chat is in Ask mode): then the rules before
+ *    2026-12-21 apply, so a script that is no saved recipe and a built-in
+ *    recipe wait, and only a recipe the user trusted starts at once;
+ * 2. a repo template (.michi/workflows, a file that came with the repo) is
+ *    not the version the user trusted, or a template it runs with
+ *    workflow() is such a file (or is not there, or is named only when it
+ *    runs); with approval required, any untrusted or built-in one counts;
+ * 3. the turn read outside content (turnTrust.ts), or the user did not ask
  *    for it themselves: a check-in, a turn Michi started on its own, a
  *    message from another thread, or a turn Michi cannot identify;
- * 5. this run asks for more than the recipe: a reading role that writes, a
- *    writing role with fewer bounds, a thread role that forks this chat
- *    where the recipe starts it fresh, a role or primitive the recipe lacks,
- *    or a higher limit;
- * 6. a model this run uses cannot run now (the card asks for another).
+ * 4. a recipe run asks for more than the recipe: a reading role that
+ *    writes, a writing role with fewer bounds, a thread role that forks this
+ *    chat where the recipe starts it fresh, a role or primitive the recipe
+ *    lacks, or a higher limit;
+ * 5. a model this run uses cannot run now (the card asks for another).
  *
  * Everything here reads the recipe's and this run's meta and resolved
  * roles, and the templates the caller found its workflow() calls name;
@@ -50,6 +53,10 @@ export interface DirectRunInput {
   /** The templates its workflow() calls name (scriptMeta.ts workflowCalls); `dynamic`: it runs one by a name read only when it runs. */
   nested?: { templates: readonly NestedTemplate[]; dynamic: boolean };
   origin: WorkflowTurnOrigin;
+  /** Case 1: the setting is on or the chat is in Ask mode; the rules before 2026-12-21 apply. */
+  requireApproval: boolean;
+  /** Which of the two requires it, for the card's reason. */
+  approvalReason?: 'ask' | 'setting';
   saved: RecipeVersion;
   run: RecipeVersion & { args: Readonly<Record<string, unknown>> };
   /** Roles of meta.agents whose runtime or model cannot run now (case 6). */
@@ -63,11 +70,16 @@ export type DirectRunDecision =
   | { direct: false; overrides: string[]; needsStart?: string };
 
 const ORIGIN_WHY: Record<Exclude<WorkflowTurnOrigin['kind'], 'user'>, string> = {
-  untrusted: 'This turn read outside content (a web page, a command\'s output or another tool\'s result), so the recipe waits for Start.',
-  checkin: 'A check-in asked for this, so the recipe waits for Start.',
-  background: 'Michi started this turn on its own, so the recipe waits for Start.',
-  thread: 'This came from another thread, so the recipe waits for Start.',
-  unknown: 'Michi could not tell who asked for this, so the recipe waits for Start.',
+  untrusted: 'This turn read outside content (a web page, a command\'s output or another tool\'s result), so the workflow waits for Start.',
+  checkin: 'A check-in asked for this, so the workflow waits for Start.',
+  background: 'Michi started this turn on its own, so the workflow waits for Start.',
+  thread: 'This came from another thread, so the workflow waits for Start.',
+  unknown: 'Michi could not tell who asked for this, so the workflow waits for Start.',
+};
+
+const APPROVAL_WHY: Record<NonNullable<DirectRunInput['approvalReason']>, string> = {
+  ask: 'This chat is in Ask mode, so the workflow waits for Start.',
+  setting: 'Settings › Experimental › Workflows need approval is on, so the workflow waits for Start.',
 };
 
 function tokensText(tokens: number): string {
@@ -184,16 +196,16 @@ export function recipeEscalations(saved: RecipeVersion, run: RecipeVersion): str
 }
 
 /** Why a template the recipe runs with workflow() keeps the plan card (case 3); null when each is trusted as it is. */
-function nestedWhy(recipe: string, nested: DirectRunInput['nested']): string | null {
+function nestedWhy(recipe: string, nested: DirectRunInput['nested'], requireApproval: boolean): string | null {
   if (!nested) return null;
-  if (nested.dynamic) return `/${recipe} runs a workflow whose name is known only when it runs, so it waits for Start.`;
+  if (nested.dynamic) return `${recipe} runs a workflow whose name is known only when it runs, so it waits for Start.`;
   for (const { name, found } of nested.templates) {
-    if (!found) return `/${recipe} runs /${name}, which is not one of your workflows, so it waits for Start.`;
-    if (found.source === 'builtin') return `/${recipe} runs built-in /${name}, whose models you have not picked, so it waits for Start.`;
-    if (!found.trusted) {
+    if (!found) return `${recipe} runs /${name}, which is not one of your workflows, so it waits for Start.`;
+    if (requireApproval && found.source === 'builtin') return `${recipe} runs built-in /${name}, whose models you have not picked, so it waits for Start.`;
+    if (!found.trusted && (requireApproval || found.source === 'repo')) {
       return found.changed
-        ? `/${recipe} runs /${name}, which changed since you trusted it, so it waits for Start. Review the change in Settings › Workflows.`
-        : `/${recipe} runs /${name}, which is not trusted yet, so it waits for Start. Trust it in Settings › Workflows to run /${recipe} straight away.`;
+        ? `${recipe} runs /${name}, which changed since you trusted it, so it waits for Start. Review the change in Settings › Workflows.`
+        : `${recipe} runs /${name}, which is not trusted yet, so it waits for Start. Trust it in Settings › Workflows to run ${recipe} straight away.`;
     }
   }
   return null;
@@ -203,21 +215,21 @@ function nestedWhy(recipe: string, nested: DirectRunInput['nested']): string | n
 export function directRunDecision(input: DirectRunInput): DirectRunDecision {
   const overrides = input.recipe ? recipeOverrides(input.saved, input.run, input.label) : [];
   const card = (needsStart?: string): DirectRunDecision => ({ direct: false, overrides, ...(needsStart ? { needsStart } : {}) });
-  const { recipe, origin } = input;
-  if (!recipe) return card();
-  if (recipe.source === 'builtin') {
-    return card(`Built-in /${recipe.name} waits for Start: pick its models here. Saved as your own recipe and trusted, it runs straight away.`);
+  const { recipe, origin, requireApproval } = input;
+  if (!recipe && requireApproval) return card(APPROVAL_WHY[input.approvalReason ?? 'setting']);
+  if (requireApproval && recipe?.source === 'builtin') {
+    return card(`Built-in /${recipe.name} waits for Start: pick its models here. Save the run as your own workflow to start it at once next time.`);
   }
-  if (!recipe.trusted) {
+  if (recipe && !recipe.trusted && (requireApproval || recipe.source === 'repo')) {
     return card(recipe.changed
       ? `/${recipe.name} changed since you trusted it, so it waits for Start. Review the change in Settings › Workflows.`
       : `/${recipe.name} is not trusted yet, so it waits for Start. Trust it in Settings › Workflows to run it straight away.`);
   }
-  const nested = nestedWhy(recipe.name, input.nested);
+  const nested = nestedWhy(recipe ? `/${recipe.name}` : 'This workflow', input.nested, requireApproval);
   if (nested) return card(nested);
   if (origin.kind !== 'user') return card(ORIGIN_WHY[origin.kind]);
-  const more = recipeEscalations(input.saved, input.run);
-  if (more.length > 0) return card(`This run asks for more than /${recipe.name} allows (${more.join('; ')}), so it waits for Start.`);
+  const more = recipe ? recipeEscalations(input.saved, input.run) : [];
+  if (recipe && more.length > 0) return card(`This run asks for more than /${recipe.name} allows (${more.join('; ')}), so it waits for Start.`);
   // The card's own line names the models that cannot run.
   if (input.unavailable.length > 0) return card();
   return { direct: true, overrides };

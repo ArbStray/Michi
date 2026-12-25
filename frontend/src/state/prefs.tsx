@@ -78,10 +78,6 @@ export interface Prefs {
   composerFontSize: number;
   /** Phone-only text size preset; independent of the desktop sizes above. */
   phoneTextSize: PhoneTextSize;
-  /** When true, draw a 1px hairline between panes (and between caption-row
-   *  cells in the topbar). Off = panes butt up against each other with no
-   *  visible seam. */
-  paneRules: boolean;
   /** Width of the terminal shell's left sidebar, in CSS pixels. Resizable via drag handle. */
   terminalSidebarWidth: number;
   /** Dragged widths of drawers and side columns, in CSS pixels, by the key
@@ -153,6 +149,7 @@ export interface Prefs {
   enableAgentRuns: boolean;
   /** Settings › Experimental: script workflows; on only with Agent Runs. Only the Michi app changes it (UI_ONLY_SERVER_PREFS). */
   enableScriptWorkflows: boolean;
+  workflowsNeedApproval: boolean;
   /** Michi reads a new revision of a CR waiting on the user's review by itself (off by default). */
   reviewAutoRead: boolean;
   /** Settings › Runtime & model › Your instructions: how agents should work with
@@ -257,7 +254,6 @@ export const PREF_STORAGE = {
   messageFontSize: 'server',
   composerFontSize: 'server',
   phoneTextSize: 'server',
-  paneRules: 'server',
   terminalSidebarWidth: 'local',
   panelWidths: 'local',
   sidebarDensity: 'server',
@@ -285,6 +281,7 @@ export const PREF_STORAGE = {
   expandFollowUpsOnPhone: 'server',
   enableAgentRuns: 'server',
   enableScriptWorkflows: 'server',
+  workflowsNeedApproval: 'server',
   reviewAutoRead: 'server',
   userInstructions: 'server',
   dictationLanguage: 'server',
@@ -393,14 +390,10 @@ function normalizePrefs(parsed: Record<string, any>): Prefs {
   // Drop legacy mono/prose font fields (replaced by uiFont).
   delete (merged as { terminalMonoFont?: string }).terminalMonoFont;
   delete (merged as { terminalProseFont?: string }).terminalProseFont;
-  // Migrate legacy terminalRules object into the flat paneRules boolean.
-  // Old shape: { panes, treeRows, ascii } — only `panes` survives.
-  if (parsed.terminalRules && typeof parsed.terminalRules === 'object') {
-    if (typeof parsed.terminalRules.panes === 'boolean') {
-      merged.paneRules = parsed.terminalRules.panes;
-    }
-  }
+  // Drop the legacy terminalRules object and the Pane dividers switch it became
+  // (2026-12-21): panes always stand apart the same way, since 2026-12-23 by one 1px line.
   delete (merged as { terminalRules?: unknown }).terminalRules;
+  delete (merged as { paneRules?: unknown }).paneRules;
   // Drop legacy userBubbleStyle picker (the variant explorations are gone;
   // D is now the only user-bubble treatment, hardcoded in CSS).
   delete (merged as { userBubbleStyle?: unknown }).userBubbleStyle;
@@ -474,6 +467,7 @@ function normalizePrefs(parsed: Record<string, any>): Prefs {
   if (typeof merged.digestEnabled !== 'boolean') merged.digestEnabled = DEFAULT_PREFS.digestEnabled;
   if (typeof merged.enableAgentRuns !== 'boolean') merged.enableAgentRuns = DEFAULT_PREFS.enableAgentRuns;
   if (typeof merged.enableScriptWorkflows !== 'boolean') merged.enableScriptWorkflows = DEFAULT_PREFS.enableScriptWorkflows;
+  if (typeof merged.workflowsNeedApproval !== 'boolean') merged.workflowsNeedApproval = DEFAULT_PREFS.workflowsNeedApproval;
   if (typeof merged.reviewAutoRead !== 'boolean') merged.reviewAutoRead = DEFAULT_PREFS.reviewAutoRead;
   if (typeof merged.userInstructions !== 'string') merged.userInstructions = DEFAULT_PREFS.userInstructions;
   if (!isDictationLanguage(merged.dictationLanguage)) merged.dictationLanguage = DEFAULT_PREFS.dictationLanguage;

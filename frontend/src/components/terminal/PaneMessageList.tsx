@@ -11,7 +11,6 @@ import { MessageBlock, NodeUserInputContext, type FollowUpsToggle, type RetryMod
 import { isCarryOnInput, isEmptyReply, isLeftOutOfList, mergeRunUsage, messageRunPositions, throttledRetriesIn } from './messageRuns';
 import { ContinuationJoint, throttleTrail } from './failedTurnWait';
 import { steerLayout, SteerSlotContext } from './steerPlacement';
-import { DiffReceipt } from './DiffReceipt';
 import { MessagesLoadingPlaceholder } from './MessagesLoadingPlaceholder';
 import { useBannerArrival } from './useBannerArrival';
 import { StreamActivityIndicator, deriveStreamActivity } from './StreamActivityIndicator';
@@ -25,7 +24,6 @@ import { usageIsUnverifiable, type RuntimeWarning } from 'michi-shared';
 import { useOptionalAgentDomain } from '../../state/agentDomain';
 import { useOptionalStructuralSelector } from '../../state/chatStore';
 import { backendConnectionIdForWorkspace } from '../../config/backendConnections';
-import { MessageSubagents } from './subagents/SubagentRoster';
 import { useWorkflowPlacementsForNode, workflowRunKey, type WorkflowPlacement } from '../../state/workflowDomain';
 import { latestAssistantMessageId, messageSubagentRoster, workflowMessageResolver } from '../../state/backgroundWork';
 import { usePhoneLayout } from '../../hooks/usePhoneLayout';
@@ -60,6 +58,46 @@ import { HandoffReceipt } from './HandoffReceipt';
 
 const clockTime = (ms?: number) => (ms ? new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }) : undefined);
 
+/** The last part of the run `part` belongs to: the first run end after it. */
+function runEndAfter(part: Element): Element | null {
+  let at = part.nextElementSibling;
+  while (at && !at.hasAttribute('data-run-end')) at = at.nextElementSibling;
+  return at;
+}
+
+/**
+ * Hovering an earlier part of a run marks its last part, which then shows the
+ * run's actions (index.css), without rendering the list. Native events, as
+ * :hover follows the page: React's enter and leave follow its own tree, where
+ * an image viewer is inside the message that opened it, and a viewer that
+ * closes under the pointer never sends the message a leave.
+ */
+function useRunHoverMark(listRef: React.RefObject<HTMLElement | null>): void {
+  React.useEffect(() => {
+    const listEl = listRef.current;
+    if (!listEl) return;
+    let marked: Element | null = null;
+    const pointerOn = (target: EventTarget | null) => {
+      const part = target instanceof Element && listEl.contains(target)
+        ? target.closest('.terminal-message-frame[data-run-part]') : null;
+      const end = part && runEndAfter(part);
+      if (end === marked) return;
+      marked?.removeAttribute('data-run-hovered');
+      end?.setAttribute('data-run-hovered', '');
+      marked = end;
+    };
+    const onOver = (event: MouseEvent) => pointerOn(event.target);
+    const onOut = (event: MouseEvent) => pointerOn(event.relatedTarget);
+    listEl.addEventListener('mouseover', onOver);
+    listEl.addEventListener('mouseout', onOut);
+    return () => {
+      listEl.removeEventListener('mouseover', onOver);
+      listEl.removeEventListener('mouseout', onOut);
+      marked?.removeAttribute('data-run-hovered');
+    };
+  }, [listRef]);
+}
+
 /** What a collaboration turn sent the user (show_to_user), as a reply of its own. */
 function toldMessage(source: ChatMessage, text: string, n: number): ChatMessage {
   const id = `${source.id}#told-${n}`;
@@ -70,6 +108,10 @@ function toldMessage(source: ChatMessage, text: string, n: number): ChatMessage 
 // shows, so streamed chunks skip it (MO-17).
 const McpServerError = React.memo(McpServerErrorInner);
 const RuntimeWarningBanner = React.memo(RuntimeWarningBannerInner);
+/** Where the follow-ups' toggle is: at the end of the answer's meta line (MessageActions),
+ *  on a line under the collaboration fold that hides that line, or on a ruled line of its own. */
+type FollowUpsHeading = 'meta' | 'fold' | 'own';
+
 const FollowUpsSection = React.memo(FollowUpsSectionInner);
 
 // The un-dim keeps the transition too, so leaving edit mode fades back in.
@@ -505,6 +547,7 @@ function PaneMessageListInner({
     .filter((message) => message.role === 'assistant' && message.toolCalls.some((tool) => tool.deferred))
     .map((message) => message.id).join('\n'), [node.messages]);
   useDeferredToolPrefetch(listRef, node.nodeId, deferredSignature);
+  useRunHoverMark(listRef);
   const rerunKeysRef = React.useRef(new Map<string, string>());
   const replacement = rerun?.replacement;
   const landedAt = replacement ? node.messages.findIndex(m => (m.clientKey ?? m.id) === replacement.userMessageId) : -1;
@@ -530,17 +573,20 @@ function PaneMessageListInner({
   // line, when the answer above them shows that line (finished, drained, not
   // left out); otherwise the section keeps its own heading line. While they
   // load, the line is still to come: the section draws none. A leaving
-  // section keeps what it had.
-  const tailShowsMeta = tailMessage?.role === 'assistant' && !tailHidden && !tailMessage.streaming
+  // section keeps what it had. A last turn folded into a collaboration line
+  // hides its meta line, unless a reply it sent the user carries it: then the
+  // heading line goes between the fold and the rows (owner 2026-12-23).
+  const tailFolded = [...collabFolds.values()].some((fold) => fold.end === node.messages.length
+    && !fold.told.some((told) => told.messageIndex === fold.end - 1));
+  const tailShowsMeta = tailMessage?.role === 'assistant' && !tailHidden && !tailFolded && !tailMessage.streaming
     && node.status !== 'streaming' && !tailAnswerSmoothing;
-  const followUpsHeadingInMetaNow = loading
-    ? tailMessage?.role === 'assistant' && !tailHidden
-    : tailShowsMeta;
-  const lastHeadingInMetaRef = React.useRef(followUpsHeadingInMetaNow);
+  const followUpsHeadingNow: FollowUpsHeading = tailFolded ? 'fold'
+    : (loading ? tailMessage?.role === 'assistant' && !tailHidden : tailShowsMeta) ? 'meta' : 'own';
+  const lastHeadingRef = React.useRef(followUpsHeadingNow);
   React.useLayoutEffect(() => {
-    if (showSection) lastHeadingInMetaRef.current = followUpsHeadingInMetaNow;
+    if (showSection) lastHeadingRef.current = followUpsHeadingNow;
   });
-  const followUpsHeadingInMeta = showSection ? followUpsHeadingInMetaNow : lastHeadingInMetaRef.current;
+  const followUpsHeading = showSection ? followUpsHeadingNow : lastHeadingRef.current;
   const shownFollowUps = Math.min(node.followUps.length, followUpLimit);
   const followUpsToggle = React.useMemo<FollowUpsToggle | undefined>(
     () => (showSection && tailShowsMeta && shownFollowUps > 0
@@ -595,7 +641,8 @@ function PaneMessageListInner({
       !isUser &&
       i === node.messages.length - 1 &&
       node.status === 'streaming';
-    // The latest answer, finished: its meta line stays shown. A failed one
+    // The latest answer, finished: its meta line stays shown on touch and in
+    // the phone layout (index.css, [data-msg-actions='pinned']). A failed one
     // has the error row's own actions instead; a streaming one has none yet.
     const isLatestAnswer = !isUser && i === node.messages.length - 1 && !isStreamingTail && !isErrorTail;
 
@@ -620,6 +667,9 @@ function PaneMessageListInner({
     const rowKey = rerunKeysRef.current.get(ownKey) ?? ownKey;
     const fresh = isFreshMessage(m.arrivedAt ?? m.createdAt, listMountedAt);
     const inFailedStep = failedStepFrom >= 0 && i >= failedStepFrom;
+    // The meta line's time is when the reply ended: this part's own start and
+    // duration, not the run's summed duration. Older replies have no duration.
+    const ownDuration = isUser ? undefined : replyUsageInfo(node, i)?.durationMs;
 
     return (
       // clientKey survives realign-assistant-id, so the rename does not
@@ -640,6 +690,7 @@ function PaneMessageListInner({
           data-source-referenced={sourceReference?.messageId === m.id ? 'true' : undefined}
           data-run-part={run.runContinues ? 'true' : undefined}
           data-run-end={endsRun ? 'true' : undefined}
+          data-followups={i === node.messages.length - 1 && followUpsNode && !readOnly && followUpsHeading === 'meta' ? 'meta' : undefined}
           data-deferred-tools={!isUser && m.toolCalls.some((tool) => tool.deferred) ? 'true' : undefined}
           className="terminal-message-frame"
           inert={held || undefined}
@@ -667,7 +718,14 @@ function PaneMessageListInner({
             runContinues={run.runContinues}
             actionsAtRest={m.role !== 'user' && i === node.messages.length - 1}
             followUpsToggle={i === node.messages.length - 1 ? followUpsToggle : undefined}
+            // Agents no delegation chip claims (Crew runs, background
+            // completions, legacy rosters): one roster, at the end of the
+            // newest run that lists one. Once all are Done the meta line
+            // counts them instead.
             rosterSubagents={rosterMetaId === m.id ? inlineSubagents?.subagents : undefined}
+            finishedAt={ownDuration !== undefined && m.createdAt ? m.createdAt + ownDuration : undefined}
+            changesReceipt={!isUser && node.status !== 'streaming' && !tailAnswerSmoothing && i === node.messages.length - 1}
+            changesReceiptEnters={streamedHereRef.current.has(rowKey)}
             hidePendingIndicator={isStreamingTail && activity !== null}
             onEditSave={m.id === editingMessageId ? (newText) => onEditSave?.(i, newText) : undefined}
             onEditCancel={m.id === editingMessageId ? onEditCancel : undefined}
@@ -747,17 +805,6 @@ function PaneMessageListInner({
               {leaving}
             </motion.div>
           )}
-          {!isUser &&
-            node.status !== 'streaming' &&
-            !tailAnswerSmoothing &&
-            i === node.messages.length - 1 && (
-              <DiffReceipt message={m} workspaceId={node.projectId} enter={streamedHereRef.current.has(rowKey)} />
-            )}
-          {/* Agents no delegation chip claims (Crew runs, background
-              completions, legacy rosters): one roster, under the newest
-              message that lists one. Once all are Done the meta line
-              counts them instead (rosterSubagents). */}
-          {inlineSubagents?.messageId === m.id && <MessageSubagents subagents={inlineSubagents.subagents} />}
         </div>
       </React.Fragment>
     );
@@ -819,7 +866,8 @@ function PaneMessageListInner({
           {entry.time !== undefined && <MessageTimeDivider createdAt={entry.time} />}
           <LineCollabFold lead={words.lead} rest={words.rest} inert={phase === 'held'}
             at={fold.live ? undefined : clockTime(lastStart?.createdAt)} live={fold.live} find={(query) => folded.some(query.message)}
-            unreadFrom={folded.some(message => message.id === unreadFrom) ? unreadFrom : undefined}>
+            unreadFrom={folded.some(message => message.id === unreadFrom) ? unreadFrom : undefined}
+            beforeFollowUps={fold.end === node.messages.length && !!followUpsNode && !readOnly && followUpsHeading === 'fold'}>
             {inner}
           </LineCollabFold>
         </React.Fragment>
@@ -926,7 +974,7 @@ function PaneMessageListInner({
           collapsed={followUpsCollapsed}
           onToggleCollapsed={toggleFollowUps}
           contentId={followUpsContentId}
-          headingInMeta={followUpsHeadingInMeta}
+          heading={followUpsHeading}
           limit={followUpLimit}
           onContinueFollowUp={onContinueFollowUp}
           onBranchFollowUp={onBranchFollowUp}
@@ -942,8 +990,23 @@ function PaneMessageListInner({
   );
 }
 
+/**
+ * Whether the list shows the same for both states of its node. The draft is
+ * on the node, so each key typed makes a new one; the list reads only the
+ * draft's quote (replyQuotesByMessage), not its words.
+ */
+function sameNodeToList(prev: ChatNodeState, next: ChatNodeState): boolean {
+  if (prev === next) return true;
+  const was = prev.composerDraft;
+  const is = next.composerDraft;
+  if (was?.quotedText !== is?.quotedText || was?.quoteSource !== is?.quoteSource) return false;
+  const fields = new Set([...Object.keys(prev), ...Object.keys(next)] as Array<keyof ChatNodeState>);
+  fields.delete('composerDraft');
+  return [...fields].every((field) => prev[field] === next[field]);
+}
+
 export const PaneMessageList = React.memo(PaneMessageListInner, (prev, next) =>
-  prev.node === next.node &&
+  sameNodeToList(prev.node, next.node) &&
   (prev.messageTimes ?? 'actions') === (next.messageTimes ?? 'actions') &&
   prev.unreadFrom === next.unreadFrom &&
   (prev.mountFrom ?? 0) === (next.mountFrom ?? 0) &&
@@ -1130,7 +1193,7 @@ function FollowUpsSectionInner({
   collapsed,
   onToggleCollapsed,
   contentId,
-  headingInMeta,
+  heading,
   limit,
   onContinueFollowUp,
   onBranchFollowUp,
@@ -1148,9 +1211,7 @@ function FollowUpsSectionInner({
   onToggleCollapsed: () => void;
   /** The rows' container, which the toggle controls. */
   contentId: string;
-  /** The toggle sits in the answer's meta line (MessageActions), so the
-   *  section draws no heading line or rule of its own. */
-  headingInMeta: boolean;
+  heading: FollowUpsHeading;
   /** How many suggestions show (Settings › Follow-up questions). */
   limit: number;
   onContinueFollowUp: (question: string) => void;
@@ -1159,6 +1220,8 @@ function FollowUpsSectionInner({
   disabled: boolean;
 }) {
   const present = !leaving;
+  // Counted as in the meta line, which this heading stands in for.
+  const foldCount = heading === 'fold' && !loading ? Math.min(followUps.length, limit) : 0;
   const sectionRef = React.useRef<HTMLElement>(null);
   React.useLayoutEffect(() => {
     const el = sectionRef.current;
@@ -1193,22 +1256,24 @@ function FollowUpsSectionInner({
     <section
       ref={sectionRef}
       className="t-followups"
-      data-heading={headingInMeta ? 'meta' : undefined}
+      data-heading={heading === 'own' ? undefined : heading}
       aria-label="Explore further"
       aria-busy={loading}
       // A leaving section is no longer part of the page.
       aria-hidden={present ? undefined : true}
       inert={!present}
     >
-      {!headingInMeta && <h3 className="t-followups-heading">
+      {heading !== 'meta' && <h3 className="t-followups-heading">
         <button
           type="button"
           className="t-followups-toggle"
+          aria-label={foldCount ? `Explore further, ${foldCount}` : undefined}
           aria-expanded={!collapsed}
           aria-controls={contentId}
           onClick={onToggleCollapsed}
         >
           Explore further
+          {foldCount > 0 && <span className="t-followups-count" aria-hidden>{foldCount}</span>}
           <span className="t-followups-chevron" aria-hidden><ChevronDownIcon /></span>
         </button>
       </h3>}

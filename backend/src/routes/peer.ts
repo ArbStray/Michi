@@ -10,13 +10,13 @@
  *   GET  /api/peer-approvals              the new threads other machines ask to start here
  *   POST /api/peer-approvals/:id/decision { decision: 'allow' | 'deny' }
  * Another machine's backend (VIA_HEADER desktop-peer) never answers one: its own request
- * waits on this machine's user.
+ * follows this machine's approval setting.
  *
  * No new listener and no new credential: these routes sit behind every /api guard the
  * server mounts before them (the remote-access bearer token, the local origin guard, session
  * auth), exactly as the thread routes the renderer reads do. What they add is narrower than
  * those routes: reads of workspaces whose AI navigation is on, never a temporary chat; a
- * message to a started thread there; a new thread only once this machine's user allows it.
+ * message to a started thread there; new work following this machine's approval setting.
  * A phone (deny-only VIA_HEADER) gets no /peer route: these are backend-to-backend.
  * Not mounted on a cloud (owner-scoped) backend, so a caller there sees an older Michi.
  */
@@ -28,11 +28,25 @@ import { isCallerConnectionId, peerCapabilities, runPeerRead } from '../services
 import { decidePeerApproval, listPeerApprovals, peerWriteStatus, pullPeerReplies, runPeerWrite } from '../services/crossMachine/peerInbound';
 import { log } from '../services/logger';
 import { resolvePeerApprovalItem } from '../services/companion/sources/michi';
+import { getCrossMachineSettings, updateCrossMachineSettings } from '../services/crossMachine/settings';
+import { requireUiRequest } from './middleware/uiToken';
 
 const MACHINE_ID = /^[0-9a-f-]{36}$/;
 
 export function setupPeerRoutes(): express.Router {
   const router = express.Router();
+
+  router.use('/cross-machine-settings', (req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (req.headers[VIA_HEADER] === 'desktop-peer') return res.status(403).json({ error: 'Only this machine\'s user changes its request settings' });
+    next();
+  });
+  router.get('/cross-machine-settings', (_req, res) => res.json(getCrossMachineSettings()));
+  router.patch('/cross-machine-settings', requireUiRequest(), (req, res) => {
+    const requireApproval = req.body?.requireApproval;
+    if (typeof requireApproval !== 'boolean') return res.status(400).json({ error: 'requireApproval must be true or false' });
+    res.json(updateCrossMachineSettings(requireApproval));
+  });
 
   router.use('/peer', (req, res, next) => {
     res.setHeader('Cache-Control', 'no-store');

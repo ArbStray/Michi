@@ -28,13 +28,13 @@ describe('Appearance at a glance', () => {
     expect(advanced().getAttribute('aria-expanded')).toBe('false');
     expect(advanced().getAttribute('aria-controls')).toBeNull();
     // One row under the Advanced label says what it holds, and names itself by both.
-    expect(advanced().textContent).toBe('Font, glass and 4 more');
+    expect(advanced().textContent).toBe('Font, glass and 3 more');
     expect(advanced().closest('.settings-section')!.querySelector('.settings-section__title')!.textContent).toBe('Advanced');
     fireEvent.click(advanced());
     expect(advanced().getAttribute('aria-expanded')).toBe('true');
     expect(document.getElementById(advanced().getAttribute('aria-controls')!)).toBeTruthy();
     expect(rowNames().slice(11)).toEqual(['Interface font', 'Composer size', 'Sidebar timestamps', 'Sidebar glass',
-      'Single-pane reading width', 'Pane dividers']);
+      'Single-pane reading width']);
     fireEvent.click(advanced());
     expect(rowNames()).toHaveLength(11);
   });

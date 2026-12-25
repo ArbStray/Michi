@@ -213,10 +213,10 @@ export default function ChatTreeList({
       <div role="list" style={manageMode ? { userSelect: 'none' } : undefined}>
         {pinned.length > 0 && (
           <>
-            <SectionLabel icon={<StarIcon size="sm" fill="currentColor" />} text="PINNED" tone="pin" />
+            <SectionLabel icon={<StarIcon size="sm" fill="currentColor" />} text="Pinned" tone="pin" />
             {pinned.map((g) => renderGroup(g))}
             <div style={{ height: 6 }} />
-            <SectionLabel text="RECENT" />
+            <SectionLabel text="Recent" />
           </>
         )}
         {rest.map((g) => renderGroup(g))}
@@ -230,6 +230,7 @@ export default function ChatTreeList({
             aria-expanded={archivedExpanded}
             aria-controls={archivedListId}
             onClick={() => setArchivedExpanded((v) => !v)}
+            className="t-small-heading chat-tree__archived-toggle"
             style={{
               display: 'flex',
               alignItems: 'center',
@@ -243,16 +244,13 @@ export default function ChatTreeList({
               cursor: 'pointer',
               fontFamily: 'var(--ui-font)',
               fontSize: 'var(--fs-sm)',
-              color: 'var(--term-muted)',
-              letterSpacing: 'var(--ls-caps)',
-              textTransform: 'uppercase',
               textAlign: 'left',
             }}
           >
             <span style={{ fontSize: 'var(--fs-2xs)', transition: 'transform var(--t-soft)', transform: archivedExpanded ? 'rotate(90deg)' : 'none' }}>
               ▶
             </span>
-            ARCHIVED
+            Archived
             <span style={{ fontWeight: 600, color: 'var(--term-fg)', fontSize: 'var(--fs-sm)', letterSpacing: 0, textTransform: 'none' }}>
               {archivedGroups.length}
             </span>
@@ -292,15 +290,13 @@ function SectionLabel({
 }) {
   return (
     <div
+      className="t-small-heading chat-tree__section-label"
       style={{
         display: 'flex',
         alignItems: 'center',
         gap: 6,
         fontSize: 'var(--fs-sm)',
-        color: 'var(--term-muted)',
         padding: '6px 18px 14px',
-        letterSpacing: 'var(--ls-caps-wide)',
-        fontWeight: 500,
         fontFamily: 'var(--ui-font)',
       }}
     >
@@ -540,10 +536,7 @@ function ChatRow({
           }}
         >
           {(() => {
-            const msgs = node.messages;
-            const lastTs = msgs.length > 0
-              ? msgs.reduce((max, m) => Math.max(max, m.createdAt ?? 0), 0)
-              : 0;
+            const lastTs = node.messages.reduce((max, m) => Math.max(max, m.createdAt ?? 0), node.releasedLastMessageAt ?? 0);
             return lastTs > 0 ? relativeTime(lastTs) : '—';
           })()}
         </span>

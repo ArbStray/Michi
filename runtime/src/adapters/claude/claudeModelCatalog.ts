@@ -16,7 +16,7 @@ export const CLAUDE_MODEL_CATALOG: Record<string, ClaudeModelEntry> = {
   fable:  { contextWindow: CONTEXT_1M, supportsReasoning: true, supportedReasoningLevels: ['low', 'medium', 'high', 'xhigh', 'max'], defaultReasoning: 'high' },
   opus:   { contextWindow: CONTEXT_1M, supportsReasoning: true, supportedReasoningLevels: ['low', 'medium', 'high', 'xhigh', 'max'], defaultReasoning: 'high' },
   sonnet: { contextWindow: CONTEXT_1M, supportsReasoning: true, supportedReasoningLevels: ['low', 'medium', 'high', 'xhigh', 'max'], defaultReasoning: 'high' },
-  haiku:  { contextWindow: CONTEXT_200K, supportedReasoningLevels: [] },
+  haiku:  { contextWindow: CONTEXT_1M, supportsReasoning: true, supportedReasoningLevels: ['low', 'medium', 'high', 'xhigh', 'max'], defaultReasoning: 'high' },
 };
 
 // Reasoning capabilities reported by the CLI's own model list (see
@@ -45,7 +45,7 @@ export function getClaudeReasoningCapabilities(model: string): ModelReasoningCap
   if (/^claude-(opus|sonnet)-4-6(?:-|$)/.test(normalized)) {
     return { supportsReasoning: true, supportedReasoningLevels: ['low', 'medium', 'high', 'max'], defaultReasoning: 'high' };
   }
-  if (/^claude-(fable-5|opus-(?:5|4-[78])|sonnet-5)(?:-|$)/.test(normalized)) return CLAUDE_MODEL_CATALOG.opus;
+  if (/^claude-(fable-5|opus-(?:5|4-[78])|sonnet-5|haiku-5)(?:-|$)/.test(normalized)) return CLAUDE_MODEL_CATALOG.opus;
   return { supportedReasoningLevels: [] };
 }
 
@@ -70,7 +70,8 @@ function aliasForConcreteModel(modelName: string): string {
   if (/claude-fable-\d/.test(modelName)) return 'fable';
   if (/claude-opus-[45]-?\d?/.test(modelName)) return 'opus';
   if (/claude-sonnet-[45]-?\d?/.test(modelName)) return 'sonnet';
-  if (/claude-haiku-4-\d/.test(modelName)) return 'haiku';
+  // Haiku 4 had a 200K window, which is what an unlisted model gets.
+  if (/claude-haiku-5/.test(modelName)) return 'haiku';
   return '';
 }
 
@@ -83,7 +84,7 @@ const ALIAS_TO_CONCRETE_MODEL: Record<string, string> = {
   fable:  'claude-fable-5',
   opus:   'claude-opus-5[1m]',
   sonnet: 'claude-sonnet-5',
-  haiku:  'claude-haiku-4-5',
+  haiku:  'claude-haiku-5-5',
 };
 
 /**

@@ -169,7 +169,7 @@ describe('Topbar thread views', () => {
       </Wrap>,
     );
     await act(async () => {});
-    expect(await screen.findByText('MAP')).toBeTruthy();
+    expect(await screen.findByText('Map')).toBeTruthy();
     // The crumb labels the page with the thread, not the workspace.
     expect(screen.getByText('My thread')).toBeTruthy();
     fireEvent.click(screen.getByText('‹ back'));

@@ -109,9 +109,9 @@ for (const phone of [false, true]) {
     await line.getByRole('button', { name: 'Switch model' }).click();
     const picker = page.getByRole('dialog', { name: 'Model settings', exact: true });
     await expect(picker).toBeVisible();
-    await picker.getByRole('button', { name: /Select model:/ }).click();
-    await expect(picker.getByRole('menuitemradio', { name: 'GPT-5 Codex No images' })).toBeVisible();
-    await expect(picker.getByText('No images')).toHaveCount(1);
+    await expect(picker.getByRole('menuitemradio', { name: 'GPT-5 Codex', exact: true })).toHaveAccessibleDescription('No images');
+    // The row marks it with an icon; the words are its tooltip and description.
+    await expect(picker.locator('.composer-picker-no-images')).toHaveCount(1);
     await page.evaluate(() => document.fonts.ready);
     if (process.env.E2E_SHOTS_DIR) await page.screenshot({ path: `${process.env.E2E_SHOTS_DIR}/composer-${phone ? 390 : 1440}-switch-model.png` });
     await page.keyboard.press('Escape');

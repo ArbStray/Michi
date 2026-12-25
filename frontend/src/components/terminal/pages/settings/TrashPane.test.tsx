@@ -145,7 +145,79 @@ describe('Settings › Trash', () => {
     expect(await screen.findByRole('button', { name: 'Launch plan' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Restore Launch plan' }));
     await waitFor(() => expect(state.restorePage).toHaveBeenCalledWith('page-1', { backendConnectionId: 'local', workspaceId: 'm', pageId: 'page-1' }));
-    expect(state.success).toHaveBeenCalledWith('Page restored');
+    await waitFor(() => expect(state.success).toHaveBeenCalledWith('Page restored'));
+  });
+
+  // Each test lists its pages in a workspace of its own: the page Trash is cached per workspace.
+  const deletedPage = (workspaceId: string, id: string, title: string) => ({
+    deletionGroupId: `deleted-${id}`, deletedAt: now, root: { id, workspaceId, title }, pages: [{ id, title }], databases: [],
+  });
+  const pendingRestores = () => {
+    const requests: Array<{ id: string; resolve: () => void; reject: (error: Error) => void }> = [];
+    state.restorePage.mockImplementation((id: string) => new Promise<void>((resolve, reject) => { requests.push({ id, resolve, reject }); }));
+    return requests;
+  };
+
+  it('says a page is restored only once its backend has answered, and holds the pane meanwhile', async () => {
+    state.projects = [project('trash-wait', 'Pages')];
+    state.listPageTrash.mockResolvedValueOnce([deletedPage('trash-wait', 'plan', 'Plan'), deletedPage('trash-wait', 'risks', 'Risks')]);
+    const requests = pendingRestores();
+    render(<TrashPane />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Restore Plan' }));
+    await waitFor(() => expect(requests).toHaveLength(1));
+    expect(state.success).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Plan' })).toBeTruthy();
+    // Busy as during a permanent deletion: no second operation starts.
+    expect((screen.getByRole('button', { name: 'Restore Risks' }) as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => requests[0].resolve());
+    expect(state.success).toHaveBeenCalledExactlyOnceWith('Page restored');
+    expect(screen.queryByRole('button', { name: 'Plan' })).toBeNull();
+    expect((screen.getByRole('button', { name: 'Restore Risks' }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('keeps a page whose restore failed, open and listed, under the error alone', async () => {
+    state.projects = [project('trash-fail', 'Pages')];
+    state.listPageTrash.mockResolvedValueOnce([deletedPage('trash-fail', 'plan', 'Plan')]);
+    state.restorePage.mockRejectedValue(new Error('Connection unavailable'));
+    render(<TrashPane />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Plan' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Restore page' }));
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Could not restore this page: Connection unavailable'));
+    expect(state.success).not.toHaveBeenCalled();
+    // Still on the item it was asked from, which can be tried again.
+    expect(screen.getByRole('heading', { level: 2, name: 'Plan' })).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Restore page' }) as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    expect(screen.getByRole('button', { name: 'Plan' })).toBeTruthy();
+  });
+
+  it('restores a mixed selection one page after another, announces what came back and keeps what failed selected', async () => {
+    state.projects = [project('trash-mixed', 'Pages')];
+    state.nodes = { t: node('t', 'trash-mixed', 'del-t', 0, { title: 'Kickoff notes' }) };
+    state.projects[0].chatIds = ['t'];
+    state.listPageTrash.mockResolvedValueOnce([deletedPage('trash-mixed', 'plan', 'Plan'), deletedPage('trash-mixed', 'risks', 'Risks')]);
+    // The store takes a restored thread out of Trash at once.
+    state.restoreDeletion.mockImplementation(() => { state.nodes = {}; return 't'; });
+    const requests = pendingRestores();
+    render(<TrashPane />);
+    await screen.findByRole('button', { name: 'Plan' });
+    for (const name of ['Kickoff notes', 'Plan', 'Risks']) fireEvent.click(screen.getByRole('checkbox', { name: `Select ${name}` }));
+    fireEvent.click(screen.getByRole('button', { name: 'Restore' }));
+    expect(state.restoreDeletion).toHaveBeenCalledExactlyOnceWith('del-t');
+    await waitFor(() => expect(requests).toHaveLength(1));
+    expect(state.success).not.toHaveBeenCalled();
+    await act(async () => requests[0].reject(new Error('Connection unavailable')));
+    // The next page is asked for only after the first has answered, and a failure does not stop it.
+    expect(requests).toHaveLength(2);
+    expect(state.success).not.toHaveBeenCalled();
+    await act(async () => requests[1].resolve());
+    const [failed, restored] = requests.map(request => request.id === 'plan' ? 'Plan' : 'Risks');
+    expect(state.success).toHaveBeenCalledExactlyOnceWith('2 items restored');
+    expect(screen.getByRole('alert').textContent).toContain('Could not restore 1 page: Connection unavailable');
+    expect(screen.queryByRole('button', { name: restored })).toBeNull();
+    expect(screen.getByRole('button', { name: failed })).toBeTruthy();
+    expect((screen.getByRole('checkbox', { name: `Select ${failed}` }) as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByRole('status').textContent).toBe('1 selected');
   });
 
   it('searches titles and workspaces, highlights matches, and keeps the input through composition', () => {

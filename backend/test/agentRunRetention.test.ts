@@ -189,9 +189,11 @@ describe('Agent Run retention', () => {
       const repository = {
         listCheckoutCandidates: (_owner: string, _workspace: string, endedBefore: number, afterId: string | null, limit: number) => {
           asked.push(endedBefore, afterId);
-          return runs.filter((run) => !afterId || run.id > afterId).slice(0, limit);
+          return runs.filter((run) => !afterId || run.id > afterId).slice(0, limit).map((run) => ({ id: run.id, cwd: run.executionEnvironment.cwd }));
         },
+        getRun: (_owner: string, id: string) => { read.push(id); return runs.find((run) => run.id === id) ?? null; },
       };
+      const read: string[] = [];
       const tried: string[] = [];
       const retention = new AgentRunRetention(repository as any, { cleanup: async () => assert.fail('no TTL cleanup') }, noWorktrees,
         async (run) => {
@@ -207,6 +209,8 @@ describe('Agent Run retention', () => {
       assert.deepEqual(await retention.releaseFinishedCheckouts('owner', 'ws', now), ['g', 'h']);
       assert.deepEqual(await retention.releaseFinishedCheckouts('owner', 'ws', now), []);
       assert.deepEqual(tried, ['a', 'c', 'd', 'e', 'f', 'g', 'h']);
+      // Only a Run whose checkout is still there, and not kept, is read at all.
+      assert.deepEqual(read, tried);
       assert.deepEqual(asked, [50, null, 50, 'f', 50, null]);
     } finally {
       fs.rmSync(root, { recursive: true, force: true });

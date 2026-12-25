@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { FormField } from 'michi-shared';
 import { CHAT_BLOCK_STRINGS as en } from './chatBlockLocale';
-import { chatAnswerOf, fieldProblem, fieldValueText, rangeText, settledNumber, settledTime, sliderStops, typedTime } from './ChatFields';
+import { chatAnswerOf, fieldProblem, fieldStart, fieldValueText, rangeText, settledNumber, settledTime, sliderStops, stepperRange, typedTime } from './ChatFields';
 
 const nights: FormField = { key: 'n', label: 'Nights', type: 'number', min: 1, max: 14, unit: 'nights' };
 const time: FormField = { key: 't', label: 'Time', type: 'time' };
@@ -40,10 +40,10 @@ describe('chatAnswerOf', () => {
   const region: FormField = { key: 'r', label: 'Region', type: 'select', options: ['NA', 'EU'] };
   const tags: FormField = { key: 'm', label: 'Tags', type: 'multiselect', options: ['Red', 'Blue'] };
 
-  it('sends a select’s own words once its Other entry is chosen, and nothing while they are empty', () => {
-    expect(chatAnswerOf(region, 'EU', null)).toBe('EU');
+  it('sends a select’s own words in place of its option, once there are any', () => {
+    expect(chatAnswerOf(region, 'EU', '')).toBe('EU');
     expect(chatAnswerOf(region, 'EU', ' JP ')).toBe('JP');
-    expect(chatAnswerOf(region, 'EU', ' ')).toBeNull();
+    expect(chatAnswerOf(region, 'EU', ' ')).toBe('EU');
   });
 
   it('puts a multiselect’s own words after the ticked options, once, and leaves out empty ones', () => {
@@ -80,6 +80,30 @@ describe('sliderStops', () => {
     expect(sliderStops(slider(1, 6, 1))).toBeNull();
     expect(sliderStops(slider(0, 5, 2))).toBeNull();
     expect(sliderStops(nights)).toBeNull();
+  });
+});
+
+describe('stepperRange', () => {
+  it('covers a whole number of a short range, not an open, long or uneven one', () => {
+    expect(stepperRange(nights)).toEqual({ min: 1, max: 14, step: 1 });
+    expect(stepperRange({ ...nights, min: undefined })).toBeNull();
+    expect(stepperRange({ ...nights, max: 500 })).toBeNull();
+    expect(stepperRange({ ...nights, step: 0.5 })).toBeNull();
+    expect(stepperRange({ ...nights, min: 0, max: 5, step: 2 })).toBeNull();
+  });
+});
+
+describe('fieldStart', () => {
+  it('puts a sent answer back in its control, what no option names as the person’s own words', () => {
+    const tags: FormField = { key: 'm', label: 'Tags', type: 'multiselect', options: ['Red', 'Blue'], default: ['Red'] };
+    const region: FormField = { key: 'r', label: 'Region', type: 'select', options: ['NA', 'EU'], default: 'NA' };
+    expect(fieldStart(region, 'EU')).toEqual({ raw: 'EU', own: '' });
+    expect(fieldStart(region, 'JP')).toEqual({ raw: null, own: 'JP' });
+    // Sent empty is empty, not the agent's default again.
+    expect(fieldStart(region, null)).toEqual({ raw: null, own: '' });
+    expect(fieldStart(tags, ['Blue', 'Green'])).toEqual({ raw: ['Blue'], own: 'Green' });
+    expect(fieldStart(nights, null)).toEqual({ raw: '', own: '' });
+    expect(fieldStart(nights, 3)).toEqual({ raw: 3, own: '' });
   });
 });
 

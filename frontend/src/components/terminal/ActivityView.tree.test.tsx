@@ -526,6 +526,8 @@ describe('ActivityView Scheduled section', () => {
     expect(listParts()).toEqual(['Scheduled', 'job-b', 'job-a', 'Today']);
     // Flush with the thread rows, no workspace line; the paused job dimmed in place.
     expect(jobRow('job-a')?.style.paddingLeft).toBe(row('rootA')?.style.paddingLeft);
+    // On the spine the bucket labels start on: the row's fill 4px in, its title at 12.
+    expect(row('rootA')?.style.paddingLeft).toBe('8px');
     expect(jobRow('job-a')?.textContent).not.toContain('Workspace one');
     expect(jobRow('job-b')?.hasAttribute('data-paused')).toBe(true);
     expect(jobRow('job-a')?.hasAttribute('data-paused')).toBe(false);
@@ -595,8 +597,9 @@ describe('ActivityView Scheduled section', () => {
     expect(unreadMark()).toBe('unread');
     // The job row, not Michi's unclaimed conversation.
     expect(recentTab().getAttribute('aria-label')).toBe('Recent, 1 unread');
-    // No count on the header itself.
-    expect(header()?.textContent).toBe('›Scheduled');
+    // No count on the header itself; the word on the spine, its › after it.
+    expect(header()?.textContent).toBe('Scheduled›');
+    expect(header()?.style.paddingLeft).toBe('8px');
     // Open, the rows say it themselves.
     fireEvent.click(header()!);
     expect(unreadMark()).toBe('none');

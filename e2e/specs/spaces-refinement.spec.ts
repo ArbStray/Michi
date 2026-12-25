@@ -113,14 +113,18 @@ for (const palette of ['bone', 'monokai']) test(`Space settings and component pr
   expect(await settingsElement?.evaluate(element => element.isConnected)).toBe(true);
   await expect(settings.getByLabel('Page name')).toHaveValue('Draft name stays here');
 
-  // Components moved from the global Settings into Pages settings (96629efb).
-  await page.locator('.spaces-side').getByRole('button', { name: 'Pages settings' }).click();
-  await page.getByRole('main', { name: 'Pages settings', exact: true }).getByRole('button', { name: 'Browse components' }).click();
-  await expect(page.getByRole('region', { name: 'Built-in components' }).getByRole('article')).toHaveCount(builtinCount);
-  await expect(page.getByLabel('Workspace', { exact: true })).toBeVisible();
-  await page.screenshot({ path: resolve(evidence, `settings-components-${palette}.png`) });
+  // The desktop's Pages sidebar has no Pages settings row; the component library is in Settings › <name> › Pages
+  // (owner 2026-12-23).
+  await expect(page.locator('.spaces-side').getByRole('button', { name: 'Pages settings' })).toHaveCount(0);
   // Settings › Meta agent is part of Settings › <name> now (DESIGN-v2 §1.5): Background work under Model, First read under Pages.
   const agent = await openSettings(page, 'Michi');
+  const library = agent.getByRole('region', { name: 'Pages', exact: true });
+  await library.getByRole('button', { name: 'Browse components' }).click();
+  await expect(library.getByRole('region', { name: 'Built-in components' }).getByRole('article')).toHaveCount(builtinCount);
+  await expect(library.getByLabel('Workspace', { exact: true })).toBeVisible();
+  await page.screenshot({ path: resolve(evidence, `settings-components-${palette}.png`) });
+  await library.getByRole('button', { name: 'Close components' }).click();
+  await expect(library.getByRole('region', { name: 'Built-in components' })).toHaveCount(0);
   const model = agent.getByRole('region', { name: 'Model', exact: true });
   await expect(model.getByRole('combobox', { name: 'Check-ins and Pages upkeep', exact: true })).toBeVisible();
   await expect(agent.getByRole('region', { name: 'Pages', exact: true }).getByRole('combobox', { name: 'First read' })).toBeVisible();

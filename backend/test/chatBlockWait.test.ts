@@ -7,7 +7,7 @@ import path from 'node:path';
 import { closeDb, getDb, initDb } from '../src/services/db';
 import { subscribeChatBlockSubmitted, type ChatBlockSubmitted } from '../src/services/attentionSignals';
 import { BlockSubmissionExistsError, recordBlockSubmission } from '../src/services/pages/blockSubmissions';
-import { chatBlockAsk, chatBlockWaitSummary, replyShowsCardSql } from '../src/services/pages/chatBlockWait';
+import { chatBlockAsk, chatBlockWaitSummary, conversationShowsCardSql, replyShowsCardSql } from '../src/services/pages/chatBlockWait';
 import { createPage } from '../src/services/pages/repository';
 import { seedConversation, type SeedTurn } from './helpers/homeConversations';
 
@@ -80,24 +80,26 @@ const waitingOn = (nodeId: string, owner = 'alice') => chatBlockAsk(owner, nodeI
 test('a reply whose form waits on the user names it; an answer or a skip of any signature ends the wait', () => {
   chat('answered', [{ replyBlocks: shows([FORM]) }]);
   chat('skipped', [{ replyBlocks: shows([FORM]) }]);
-  assert.deepEqual(chatBlockAsk('alice', 'answered'), { messageId: reply('answered'), waiting: { blockId: 'cb-form', type: 'form', title: 'Trip' } });
+  const { at, ...ask } = chatBlockAsk('alice', 'answered')!;
+  assert.deepEqual(ask, { messageId: reply('answered'), turnId: 'answered-t0', waiting: { blockId: 'cb-form', type: 'form', title: 'Trip' } });
+  assert.equal(at, (getDb().prepare("SELECT completed_at AS at FROM turns WHERE turn_id = 'answered-t0'").get() as { at: number }).at);
 
   // An answer stored for another signature of the block (it was rewritten since) is still its answer,
   // though no message carried it yet: a failed send is the card's to show (see the module header).
   submit('answered', 'cb-form', { signature: 'form-other-12' });
-  assert.deepEqual(chatBlockAsk('alice', 'answered'), { messageId: reply('answered'), waiting: null });
+  assert.deepEqual([chatBlockAsk('alice', 'answered')?.messageId, waitingOn('answered')], [reply('answered'), null]);
 
   // Skip stores a submission and sends nothing: no message follows the reply, and still nothing waits.
   submit('skipped', 'cb-form', { value: { skipped: true }, text: '' });
-  assert.deepEqual(chatBlockAsk('alice', 'skipped'), { messageId: reply('skipped'), waiting: null });
+  assert.deepEqual([chatBlockAsk('alice', 'skipped')?.messageId, waitingOn('skipped')], [reply('skipped'), null]);
 });
 
-test('a message the user writes after the reply answers it in the chat; only the latest reply counts', () => {
+test('a message the user writes after the reply answers it in the chat; a reply after it does not', () => {
   chat('in-chat', [{ replyBlocks: shows([POLL]) }], { userMessageAt: 9_000 });
-  assert.deepEqual(chatBlockAsk('alice', 'in-chat'), { messageId: reply('in-chat'), waiting: null });
+  assert.equal(chatBlockAsk('alice', 'in-chat'), null);
 
-  chat('moved-on', [{ replyBlocks: shows([FORM]) }, { reply: 'Here is the plan.' }]);
-  assert.equal(chatBlockAsk('alice', 'moved-on'), null, 'the older reply\'s form is behind a newer reply that shows none');
+  chat('moved-on', [{ replyBlocks: shows([FORM]) }, { reply: 'Here is the plan.', userMetadata: { companionSend: { runId: 'bg', via: 'checkin' } } }]);
+  assert.equal(waitingOn('moved-on'), 'cb-form');
 });
 
 test('a user message Michi sent after the reply answers nothing; the next one the person writes does', () => {
@@ -191,4 +193,44 @@ test('a chat block\'s first submission is announced to the attention service; a 
   getDb().prepare('UPDATE pages SET blocks=? WHERE id=?').run(JSON.stringify([FORM]), pageId);
   recordBlockSubmission({ workspaceId: 'ws', ownerUserId: 'alice', host: { kind: 'page', pageId }, blockId: 'cb-form', signature: 'sig-1', value: {}, text: 'x' });
   assert.equal(heard.length, 1);
+});
+
+test('the newest unanswered card waits; a skipped one leaves an older card waiting until the user writes', () => {
+  chat('many', [{ replyBlocks: shows([FORM]) }, { replyBlocks: shows([POLL]), userMetadata: { autoContinue: { n: 1 } } }]);
+  assert.equal(waitingOn('many'), 'cb-poll');
+  chat('newest', [{ replyBlocks: shows([FORM]) }, { replyBlocks: shows([POLL]), userMetadata: { autoContinue: { n: 1 } } }]);
+  submit('newest', 'cb-form', { value: { skipped: true }, text: '' });
+  assert.equal(waitingOn('newest'), 'cb-poll');
+  recordBlockSubmission({ workspaceId: 'ws', ownerUserId: 'alice', host: { kind: 'chat', nodeId: 'many', messageId: reply('many', 1) },
+    blockId: 'cb-poll', signature: 's', value: { skipped: true }, text: '' });
+  assert.equal(waitingOn('many'), 'cb-form');
+  getDb().prepare("INSERT INTO messages(id,node_id,role,content,seq,created_at) VALUES ('words','many','user','Use Monday',10,9000)").run();
+  assert.equal(waitingOn('many'), null);
+});
+
+test('a card of a turn that failed or was cancelled asks nothing once a later reply follows', () => {
+  const background = { reply: 'Background result.', userMetadata: { autoContinue: { n: 1 } } };
+  for (const status of ['error', 'cancelled'] as const) {
+    chat(`${status}-last`, [{ status, replyBlocks: shows([FORM]) }]);
+    assert.equal(waitingOn(`${status}-last`), 'cb-form', 'still the newest reply: its readers know the turn did not complete');
+    chat(`${status}-then`, [{ status, replyBlocks: shows([FORM]) }, background]);
+    assert.equal(waitingOn(`${status}-then`), null);
+    chat(`${status}-between`, [{ replyBlocks: shows([POLL]) }, { status, replyBlocks: shows([FORM]), userMetadata: { autoContinue: { n: 1 } } }, background]);
+    assert.equal(waitingOn(`${status}-between`), 'cb-poll', 'the card before it still waits');
+  }
+});
+
+test('the list test finds the same conversations by the messages\' own index', () => {
+  chat('later', [{ replyBlocks: shows([FORM]) }, { replyBlocks: shows([POLL]) }]);
+  assert.equal(waitingOn('later'), 'cb-poll');
+  chat('withdrawn', [{ replyBlocks: shows([FORM]) }]);
+  getDb().prepare('UPDATE messages SET blocks=? WHERE id=?').run(JSON.stringify(shows([])), reply('withdrawn'));
+  assert.equal(waitingOn('withdrawn'), null);
+  const query = `SELECT n.id FROM nodes n WHERE ${conversationShowsCardSql('n')}`;
+  const ids = (getDb().prepare(query).all() as Array<{id: string}>).map(r => r.id);
+  assert.ok(ids.includes('later'));
+  assert.ok(!ids.includes('withdrawn'));
+  const plan = getDb().prepare(`EXPLAIN QUERY PLAN ${query}`).all() as Array<{ detail: string }>;
+  assert.ok(plan.some(row => /idx_messages_node_seq_id.*seq>/.test(row.detail)), JSON.stringify(plan));
+  assert.ok(!plan.some(row => /SCAN [c]|TEMP B-TREE/.test(row.detail)), JSON.stringify(plan));
 });

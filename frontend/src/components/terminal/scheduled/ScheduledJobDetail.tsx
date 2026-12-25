@@ -1,5 +1,5 @@
 import { useId, useState } from 'react';
-import { ChatIcon, ChevronRightIcon, ClockIcon, CloseIcon, EditIcon, PlayIcon, StopIcon, TrashIcon } from '../icons';
+import { ChatIcon, CheckIcon, ChevronRightIcon, ClockIcon, CloseIcon, EditIcon, PlayIcon, StopIcon, TrashIcon } from '../icons';
 import type { ScheduledJobDto, ScheduledJobRunDto } from 'michi-shared';
 import { ModalShell } from '../../ui/ModalShell';
 import { Button } from '../../ui/controls';
@@ -24,16 +24,26 @@ import {
  * without colour (UX-ST-07): a dot, the failure's ×, a hollow ring for a
  * skipped run, the stopped square for cancellation or interruption.
  * A run that started late wears a ring around its mark.
+ *
+ * `summary` is the desktop list's one mark for a job's last run (owner
+ * 2026-12-23): a muted ✓ for a run that went well, an amber dot for one that
+ * failed, beside the words "Needs you". A job's own runs (its detail, a run's
+ * page, the row's strip of recent runs) and the phone keep the dot and the ×.
  */
-export function StatusDot({ status, skipped = false, late = false }: { status: ScheduledJobRunDto['status'] | null; skipped?: boolean; late?: boolean }) {
+export function StatusDot({ status, skipped = false, late = false, summary = false }: {
+  status: ScheduledJobRunDto['status'] | null; skipped?: boolean; late?: boolean; summary?: boolean;
+}) {
   const tone = skipped ? 'muted' : runStatusTone(status);
   const failed = tone === 'error';
   const stopped = status === 'cancelled' || status === 'interrupted';
+  const done = summary && tone === 'ok';
+  const mark = skipped ? 'skipped' : failed ? (summary ? 'needs-you' : 'failed') : stopped ? 'stopped' : done ? 'done' : undefined;
   return (
-    <span className={tone === 'active' ? 'sched-status-dot term-dot-i--run' : 'sched-status-dot'} data-tone={tone} data-mark={skipped ? 'skipped' : failed ? 'failed' : stopped ? 'stopped' : undefined}
+    <span className={tone === 'active' ? 'sched-status-dot term-dot-i--run' : 'sched-status-dot'} data-tone={tone} data-mark={mark}
       data-late={late || undefined} aria-hidden="true">
-      {failed && <CloseIcon size={8} />}
+      {failed && !summary && <CloseIcon size={8} />}
       {stopped && !skipped && <StopIcon size={11} filled />}
+      {done && <CheckIcon size="sm" />}
     </span>
   );
 }
