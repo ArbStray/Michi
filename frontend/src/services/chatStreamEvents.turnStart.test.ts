@@ -36,6 +36,22 @@ describe('dispatchChatStreamEvent turn_start/envelope', () => {
     expect(onChunk).toHaveBeenCalledWith('hi', 5, 'a-n1-T1', 'T1', 1_234);
   });
 
+  it('keeps only text and completion from a quick answer turn', () => {
+    const onTurnStart = vi.fn(), onChunk = vi.fn(), onThought = vi.fn(), onPermissionRequest = vi.fn(), onUserInputRequest = vi.fn(), onDone = vi.fn();
+    const quickTurnIds = new Set<string>();
+    const handlers: StreamHandlers = {onTurnStart,onChunk,onThought,onPermissionRequest,onUserInputRequest,onDone};
+    dispatchChatStreamEvent({event:CHAT_STREAM_EVENTS.turnStart,data:{turnId:'T1',assistantId:'a-n1-T1',nodeId:'n1',quickAnswer:true}}, handlers, quickTurnIds);
+    for (const event of [CHAT_STREAM_EVENTS.thought, CHAT_STREAM_EVENTS.permissionRequest, CHAT_STREAM_EVENTS.userInputRequest]) {
+      dispatchChatStreamEvent({event,data:{text:'hidden',requestId:1,toolCallId:'call',title:'Write',options:[],questions:[],turnId:'T1'}} as ChatStreamEvent, handlers, quickTurnIds);
+    }
+    dispatchChatStreamEvent({event:CHAT_STREAM_EVENTS.chunk,data:{text:'answer',turnId:'T1'}}, handlers, quickTurnIds);
+    dispatchChatStreamEvent({event:CHAT_STREAM_EVENTS.done,data:{stopReason:'end_turn',turnId:'T1'}}, handlers, quickTurnIds);
+    expect(onTurnStart).toHaveBeenCalledTimes(1);
+    expect(onChunk).toHaveBeenCalledWith('answer', undefined, undefined, 'T1', undefined);
+    expect(onThought).not.toHaveBeenCalled(); expect(onPermissionRequest).not.toHaveBeenCalled();
+    expect(onUserInputRequest).not.toHaveBeenCalled(); expect(onDone).toHaveBeenCalledTimes(1);
+  });
+
   it('passes observedAt through thought handlers', () => {
     const onThought = vi.fn();
 

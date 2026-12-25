@@ -57,7 +57,7 @@ import { fallbackCodexTitle, generateCodexTitle } from './codexTitleGenerator';
 import { buildRunMcpSlotCallbacks } from '../../core/runMcpSlot';
 import { interactiveOwner } from '../../contract/types';
 import { expandSkillPrompt, skillHistoryText } from '../../core/skills';
-import { turnContextPrefix } from '../../core/turnText';
+import { isQuickEvent, turnContextPrefix } from '../../core/turnText';
 import { sessionOwnerContext } from '../../core/ownerContext';
 import { bindMaintenanceTurn, pageAttributionFor } from '../../core/maintenanceTurn';
 import { codexSkillMention, type CodexSkillInput } from './codexSkills';
@@ -359,6 +359,15 @@ export class CodexSession implements AgentSession {
     resolve: (id: string | null) => void;
   } | null = null;
   private turnAbort: AbortController | null = null;
+  private quickTurn: AbortController | null = null;
+
+  isQuickAnswerTurn(): boolean {
+    return this.quickTurn !== null && this.quickTurn === this.turnAbort;
+  }
+
+  private finishQuickTurn(controller: AbortController): void {
+    if (this.quickTurn === controller) this.quickTurn = null;
+  }
   private activePageTurnAttribution: { turnId: string; assistantId: string } | null = null;
   private activeMaintenanceExecutionContext: MaintenanceExecutionContext | null = null;
   private interactionAbort = new AbortController();
@@ -551,6 +560,8 @@ export class CodexSession implements AgentSession {
     await this.acquireTurnLock('turn');
     const controller = new AbortController();
     this.turnAbort = controller;
+    const quick = input?.quickAnswer === true;
+    if (quick) this.quickTurn = controller;
     this.armNativeTurnIdReady(controller);
     const pageTurnAttribution = pageAttributionFor(input, this.owner);
     const turnEventGate = { acceptTitle: true };
@@ -577,7 +588,7 @@ export class CodexSession implements AgentSession {
         this.modelChangeNeedsCompaction = false;
         this.armNativeTurnIdReady(controller);
       }
-      await this.refreshAgentRunTools(controller.signal);
+      if (!quick) await this.refreshAgentRunTools(controller.signal);
       const turnGuard = this.interactive ? this.approvals.turnGuard(this.owner, this.ownerUserId) : 'none';
       if (turnGuard === 'readonly') {
         const statuses = await abortable(threadMcpServers(this.client, this.threadId), controller.signal);
@@ -586,17 +597,17 @@ export class CodexSession implements AgentSession {
       }
       if (this.mcpErrors.size) yield { kind: 'session_state', state: this.getSessionState() };
       controller.signal.throwIfAborted();
-      const skillTurn = input?.skill ? await this.buildSkillTurn(input.skill, text, controller.signal) : null;
-      const turnPrefix = this.firstTurnPrefixConsumed || !this.firstTurnPrefix ? '' : `${this.firstTurnPrefix}\n\n---\n\n`;
+      const skillTurn = input?.skill && !quick ? await this.buildSkillTurn(input.skill, text, controller.signal) : null;
+      const turnPrefix = quick || this.firstTurnPrefixConsumed || !this.firstTurnPrefix ? '' : `${this.firstTurnPrefix}\n\n---\n\n`;
       const outgoingText = turnPrefix + (skillTurn?.text ?? text);
-      this.firstTurnPrefixConsumed = true;
+      if (!quick) this.firstTurnPrefixConsumed = true;
 
       // Append follow-up reminder for the model only — history stays clean.
       const userTurnCount = this.history.filter(m => m.role === 'user').length + 1;
       const reminder = this.host.prompt.followUpsTurnReminder(userTurnCount, this.interactive, 'sentinel', this.enableFollowUps);
       // `localImage` is the only attachment input variant Michi sends, so
       // non-image attachments are named by path instead of dropped silently.
-      const { images: imageAttachments, promptNote } = prepareAttachments(input?.attachments, outgoingText);
+      const { images: imageAttachments, promptNote } = prepareAttachments(quick ? undefined : input?.attachments, outgoingText);
       // Codex sends a localImage at its original size, so it gets a copy fitted to the model's limits.
       const modelImages = await fitImagesForModel(imageAttachments, { signal: controller.signal });
       controller.signal.throwIfAborted();
@@ -604,14 +615,14 @@ export class CodexSession implements AgentSession {
       // metadata, and a skill turn follows the skill's own output rules.
       const textForModel = turnContextPrefix(this.host.profile.maintenancePromptPrefix?.(maintenanceContext) ?? '', input)
         + outgoingText
-        + promptNote
+        + (quick ? '' : promptNote
         + (this.isMetaAgent || maintenanceContext ? '' : input?.skill ? (this.host.prompt.skillTurnNote?.() ?? '') : (reminder || '')
-        + (this.interactive ? (this.hostText?.turnMetadataInstruction?.('sentinel', this.enableFollowUps) ?? '') : ''));
+        + (this.interactive ? (this.hostText?.turnMetadataInstruction?.('sentinel', this.enableFollowUps) ?? '') : '')));
 
       this.state = 'in_turn';
       this.interactionAbort = new AbortController();
-      const shouldGenerateTitle =
-        this.generateTitleOnFirstTurn
+      const shouldGenerateTitle = !quick
+        && this.generateTitleOnFirstTurn
         && !this.titleGenerationAttempted
         && this.history.every((message) => message.role !== 'user');
       let titlePromise: Promise<string> | null = null;
@@ -660,11 +671,11 @@ export class CodexSession implements AgentSession {
         });
       }
 
-      if (!this.isMetaAgent && !input?.skill) this.armTurnMetadata(userTurnCount);
+      if (!quick && !this.isMetaAgent && !input?.skill) this.armTurnMetadata(userTurnCount);
       this.history.push({ role: 'user', content: input?.skill ? turnPrefix + skillHistoryText(input.skill, text) : outgoingText });
-      this.markTranslatorTurnStart?.();
+      if (!quick) this.markTranslatorTurnStart?.();
 
-      const turnInput = codexTurnInput(textForModel, skillTurn?.input, modelImages);
+      const turnInput = codexTurnInput(textForModel, quick ? null : skillTurn?.input, quick ? [] : modelImages);
 
       // Start the real turn immediately. Title and response events share the
       // queue and are delivered in whichever order they actually complete.
@@ -676,10 +687,10 @@ export class CodexSession implements AgentSession {
       const nativeCompletion = new Promise<{ ok: true }>((resolve) => {
         this.settleNativeTurn = () => resolve({ ok: true });
       });
-      if (this.interactive) this.permissionModeForTurn = this.host.permissions.mode(this.owner, this.ownerUserId);
+      if (this.interactive) this.permissionModeForTurn = input?.permissionMode ?? this.host.permissions.mode(this.owner, this.ownerUserId);
       const mainTurnStart = this.client.request('turn/start', codexTurnStartParams({
         // The Michi assistant runs read-only and offline whatever the chat's mode.
-        policy: this.isAssistant ? CODEX_RESTRICTED_TURN_POLICY
+        policy: quick || this.isAssistant ? CODEX_RESTRICTED_TURN_POLICY
           : this.interactive ? codexChatTurnPolicy(this.permissionModeForTurn!, this.cwd, turnGuard)
             : codexRunTurnPolicy(this.workspaceAccess, this.cwd, this.runPermissionProfile, this.workspaceWritableRoots),
         threadId: this.threadId,
@@ -689,6 +700,7 @@ export class CodexSession implements AgentSession {
           this.serviceTiers?.(this.currentModelId) ?? []),
         modeId: this.currentModeId,
         modelId: this.currentModelId,
+        summary: quick ? 'none' : undefined,
         ...(this.outputSchema ? { outputSchema: this.outputSchema } : {}),
         // codexTurnStartParams spreads Michi's turn policy and string effort/tier (codexTurnRequest.ts).
       }) as v2.TurnStartParams).then(
@@ -791,14 +803,14 @@ export class CodexSession implements AgentSession {
           }
           this.syncBackgroundSubagents();
         }
-        if (!(this.cancelRequested && ev.kind === 'title')) yield ev;
+        if ((!quick || isQuickEvent(ev)) && !(this.cancelRequested && ev.kind === 'title')) yield ev;
         if (pendingTurnEnd && titleDelivered) break;
       }
       // A turn stopped for a sub-agent ended as interrupted; it failed.
       if (pendingTurnEnd && this.subagentBlocked && pendingTurnEnd.stopReason === 'cancelled') {
         pendingTurnEnd = { kind: 'turn_end', stopReason: 'error' };
       }
-      if (pendingTurnEnd?.stopReason === 'end_turn' && !controller.signal.aborted && this.interactive
+      if (!quick && pendingTurnEnd?.stopReason === 'end_turn' && !controller.signal.aborted && this.interactive
         && input?.assistantMessageId && this.activeNativeTurnId && this.nativeSettled) {
         try {
           this.host.bindings.forkAnchors.saveForkAnchor({
@@ -832,6 +844,7 @@ export class CodexSession implements AgentSession {
       if (this.cancelTimer) clearTimeout(this.cancelTimer);
       this.cancelTimer = undefined;
       controller.abort();
+      this.finishQuickTurn(controller);
       if (this.turnAbort === controller) this.turnAbort = null;
       if (this.activePageTurnAttribution === pageTurnAttribution) this.activePageTurnAttribution = null;
       if (this.activeMaintenanceExecutionContext === maintenanceContext) this.activeMaintenanceExecutionContext = null;
@@ -1154,6 +1167,7 @@ export class CodexSession implements AgentSession {
     const currentTurn = this.controlIsCurrent(params);
     const isCurrent = () => currentTurn() && !signal?.aborted;
     if (!isCurrent()) { respond({ answers: {} }); return; }
+    if (this.isQuickAnswerTurn()) { respond({ answers: {} }); return; }
     const parsedQuestions = codexUserInputQuestions(params);
     if (!parsedQuestions) {
       respond({ answers: {} });
@@ -1185,7 +1199,7 @@ export class CodexSession implements AgentSession {
     child?: SubagentInfo,
   ): Promise<UserInputAnswer[] | null> {
     const isCurrent = this.controlIsCurrent();
-    if (!isCurrent()) return null;
+    if (!isCurrent() || this.isQuickAnswerTurn()) return null;
     const requestId = nextInteractionRequestId();
     this.queue.push({
       kind: 'user_input_request', requestId,
@@ -1222,6 +1236,7 @@ export class CodexSession implements AgentSession {
     const currentTurn = this.controlIsCurrent(params);
     const isCurrent = () => currentTurn() && !signal?.aborted;
     if (!isCurrent()) { respond({ action: 'cancel', content: null, _meta: null }); return; }
+    if (this.isQuickAnswerTurn()) { respond({ action: 'decline', content: null, _meta: null }); return; }
     const fields = this.interactive && !this.isMetaAgent && params.mode === 'form' ? formElicitationFields(params) : [];
     if (!fields.length) { respond({ action: 'decline', content: null, _meta: null }); return; }
     const serverName = typeof params.serverName === 'string' && params.serverName ? params.serverName : undefined;
@@ -1252,6 +1267,7 @@ export class CodexSession implements AgentSession {
     const currentTurn = this.controlIsCurrent(params);
     const isCurrent = () => currentTurn() && !signal?.aborted;
     if (!isCurrent()) { respond({ decision: 'decline' }); return; }
+    if (this.isQuickAnswerTurn()) { respond({ decision: 'decline' }); return; }
     const toolName = canonicalToolNameFromMethod(method);
     const askingChild = typeof params.threadId === 'string' ? params.threadId : null;
     if (askingChild && askingChild !== this.threadId && typeof params.turnId === 'string' && !this.childTurnIds.has(askingChild)
@@ -1565,7 +1581,7 @@ export class CodexSession implements AgentSession {
         toolProfile: this.toolProfile,
         chatCallbacks: { ...chatCallbacks, runPermissionBroker: this.permissionBroker, askRunPermission: async (tool, input, signal) => {
           const turn = this.turnAbort;
-          if (!turn || turn.signal.aborted || this.interactionAbort.signal.aborted || signal?.aborted) return false;
+          if (this.isQuickAnswerTurn() || !turn || turn.signal.aborted || this.interactionAbort.signal.aborted || signal?.aborted) return false;
           const requestId = nextInteractionRequestId();
           // A tool of Michi's MCP server, asked at host dispatch: MCP names no tool call.
           this.queue.push(codexPermissionRequest(requestId, input, tool, codexRunAskOptions()));

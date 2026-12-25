@@ -50,6 +50,8 @@ export interface TurnLog {
   ownerUserId: string | null;
   /** See StartTurnArgs.humanOrigin. */
   humanOrigin?: boolean;
+  /** Immutable server-owned direct-answer scope for this turn only. */
+  readonly quickAnswer?: true;
   /** The runtime the turn ran on, for TurnFinalizedEvent. */
   runtimeId?: string | null;
   /** What the turn's runtime reported it changed (file_change, turn_diff), recorded once the turn is saved. */
@@ -184,6 +186,7 @@ export function createTurnLog(hub: Pick<ChatHubCore, 'workspaceIdForNode' | 'per
     persistedEventSeq: -1,
     selfInitiated: input.selfInitiated,
     ownerUserId: input.ownerUserId,
+    ...(input.quickAnswer ? { quickAnswer: true as const } : {}),
   };
   return log;
 }

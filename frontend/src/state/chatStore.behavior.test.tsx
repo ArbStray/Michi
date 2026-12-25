@@ -2283,6 +2283,25 @@ describe('auto-branch behavior (real provider)', () => {
     expect(agent.runtimeId).toBeUndefined();
   });
 
+  it('starts only a quick-answer first session as YOLO, without overriding its later permission', async () => {
+    mockEnsureSession.mockResolvedValue({ chatId: 'fake-chat', currentModeId: null, resumeStrategy: 'fresh' });
+    const { result } = renderHook(() => useStoreAndNodes(), { wrapper });
+    await act(async () => { await result.current.store.createProject('test', undefined); });
+    let rootId = '';
+    await act(async () => { rootId = (await result.current.store.createThread()) ?? ''; });
+
+    const ensuredFor = async (meta?: Parameters<typeof result.current.store.createChildChat>[2], opts?: Parameters<typeof result.current.store.createChildChat>[3]) => {
+      mockEnsureSession.mockClear();
+      let childId = '';
+      await act(async () => { childId = await result.current.store.createChildChat(rootId, 'branch off', meta, opts); });
+      await waitFor(() => expect(mockEnsureSession).toHaveBeenCalledWith(expect.objectContaining({ nodeId: childId })));
+      return mockEnsureSession.mock.calls.find(([input]) => input.nodeId === childId)![0];
+    };
+    expect((await ensuredFor()).permissionMode).toBeUndefined();
+    expect(await ensuredFor(undefined, { quickAnswer: true, focus: false })).toMatchObject({ permissionMode: 'yolo', approveForMe: false });
+    expect(await ensuredFor({ permissionMode: 'trust' }, { quickAnswer: true, focus: false })).toMatchObject({ permissionMode: 'trust', approveForMe: false });
+  });
+
   it('inherits the confirmed parent binding after a provisional send waits', async () => {
     const { result } = renderHook(() => ({ ...useStoreAndNodes(), dispatch: useChatActions().dispatch }), { wrapper });
     await act(async () => { await result.current.store.createProject('test', undefined); });

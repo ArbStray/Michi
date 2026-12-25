@@ -135,6 +135,12 @@ describe('Codex: a headless outputSchema is every turn\'s outputSchema, the fina
     assert.equal('outputSchema' in codexTurnStartParams(base), false);
   });
 
+  it('turn/start omits reasoning summaries only when the turn asks for none', () => {
+    const base = { policy: {}, threadId: 't-1', input: [], effort: null, modeId: null, modelId: 'm' };
+    assert.equal(codexTurnStartParams({ ...base, summary: 'none' }).summary, 'none');
+    assert.equal(codexTurnStartParams(base).summary, 'detailed');
+  });
+
   it('shows and parses the completed final item once with or without deltas', () => {
     for (const streamed of [false, true]) {
       const events: NormalizedEvent[] = [];

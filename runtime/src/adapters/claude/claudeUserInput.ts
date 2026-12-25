@@ -15,7 +15,7 @@ import { MICHI_INTERNAL_MCP_NAME } from './claudeMcpConfig';
 import type { ClaudeSessionCore } from './claudeSessionCore';
 
 type InputCore = Pick<ClaudeSessionCore, 'host' | 'owner' | 'toolProfile' | 'permissionBroker' | 'turnAbort' | 'queue' | 'pendingUserInputs'
-  | 'ensureSelfTurnController' | 'skipUserInput'>;
+  | 'ensureSelfTurnController' | 'skipUserInput' | 'isQuickAnswerTurn'>;
 
 /** The questions of one user-input card, as ask_user and MCP elicitation build them. */
 export type AskUserQuestions = Array<{
@@ -35,6 +35,7 @@ export function makeOnAskUser(s: InputCore) {
 
 /** Put questions on the user-input card; null when unanswered, skipped or cancelled. */
 async function askUserRaw(s: InputCore, questions: AskUserQuestions, signal?: AbortSignal): Promise<UserInputAnswer[] | null> {
+  if (s.isQuickAnswerTurn?.()) return null;
   if (signal?.aborted || s.turnAbort?.signal.aborted) return null;
   const questionTurn = s.ensureSelfTurnController();
   const queue = s.queue;
@@ -63,6 +64,7 @@ async function askUserRaw(s: InputCore, questions: AskUserQuestions, signal?: Ab
  * not a permission: nothing is granted or kept.
  */
 export async function elicit(s: InputCore, req: ElicitationRequest, signal: AbortSignal): Promise<ElicitationResult> {
+  if (s.isQuickAnswerTurn?.()) return { action: 'decline' };
   if (ownerMode(s.owner) !== 'interactive' || s.permissionBroker || s.host.profile.isRestricted(s.toolProfile)
     || req.serverName === MICHI_INTERNAL_MCP_NAME || req.mode === 'url') return { action: 'decline' };
   const fields = formElicitationFields({ message: req.message, requestedSchema: req.requestedSchema });

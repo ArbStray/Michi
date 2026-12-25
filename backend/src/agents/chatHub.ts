@@ -679,6 +679,7 @@ export class ChatHub {
       userMetadata,
       selfInitiated: false,
       ownerUserId: args.ownerUserId ?? null,
+      quickAnswer: args.quickAnswer,
     });
     if (args.humanOrigin) log.humanOrigin = true;
     log.runtimeId = args.session.runtimeId;
@@ -708,9 +709,10 @@ export class ChatHub {
         userText: args.displayText ?? args.text,
         ...(userMetadata ? { userMetadata } : {}),
         startedAt: log.snapshot.startedAt,
+        ...(log.quickAnswer ? { quickAnswer: true as const } : {}),
       },
     }, false);
-    if (!this.cancelledTurnIds.has(turnId)) maybeGenerateTitle(this.core, args, log);
+    if (!this.cancelledTurnIds.has(turnId) && !log.quickAnswer) maybeGenerateTitle(this.core, args, log);
     const done = runTurn(this.core, args.chatId, log, args.session);
     log.done = done;
     this.activeTurnCompletions.set(args.chatId, done);

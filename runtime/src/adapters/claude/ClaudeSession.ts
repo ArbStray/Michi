@@ -40,7 +40,7 @@ import { createClaudeWorkflowTap, type ClaudeWorkflowTap } from '../../core/work
 import { sessionOwnerContext } from '../../core/ownerContext';
 import { bindMaintenanceTurn, pageAttributionFor } from '../../core/maintenanceTurn';
 import { expandSkillPrompt, skillContextText, skillHistoryText } from '../../core/skills';
-import { turnContextPrefix } from '../../core/turnText';
+import { isQuickEvent, turnContextPrefix } from '../../core/turnText';
 import { claudeHostCommands } from './claudeSkills';
 import {
   SDK_CONTROL_TIMEOUT_MS,
@@ -147,6 +147,7 @@ export class ClaudeSession implements AgentSession {
   private readonly retirer = new ProcessRetirement();
   private get retirement(): Promise<void> | null { return this.retirer.pending; }
   private turnAbort: AbortController | null = null;
+  private quickTurn: AbortController | null = null;
   private activePageTurnAttribution: { turnId: string; assistantId: string } | null = null;
   private activeMaintenanceExecutionContext: MaintenanceExecutionContext | null = null;
   private resumePending = false;
@@ -376,6 +377,7 @@ export class ClaudeSession implements AgentSession {
       get agentRunCatalogRefresh() { return self.agentRunCatalogRefresh; }, set agentRunCatalogRefresh(value) { self.agentRunCatalogRefresh = value; },
       get nativeCapabilities() { return self.nativeCapabilities; }, set nativeCapabilities(value) { self.nativeCapabilities = value; },
       get turnAbort() { return self.turnAbort; }, set turnAbort(value) { self.turnAbort = value; },
+      get isQuickAnswerTurn() { return () => self.quickTurn !== null && self.quickTurn === self.turnAbort; },
       get turnPermissionMode() { return self.turnPermissionMode; }, set turnPermissionMode(value) { self.turnPermissionMode = value; },
       get settleInterrupt() { return self.settleInterrupt; }, set settleInterrupt(value) { self.settleInterrupt = value; },
       get heldTurnEnd() { return self.heldTurnEnd; }, set heldTurnEnd(value) { self.heldTurnEnd = value; },
@@ -516,6 +518,8 @@ export class ClaudeSession implements AgentSession {
     this.takeTurn('send');
     const controller = new AbortController();
     this.turnAbort = controller;
+    const quick = input?.quickAnswer === true;
+    if (quick) this.quickTurn = controller;
     const pageTurnAttribution = pageAttributionFor(input, this.owner);
     this.perf.measure('claude:send_lock_acquired', tSendIn, { sid: this.id });
     try {
@@ -523,16 +527,16 @@ export class ClaudeSession implements AgentSession {
       this.activeMaintenanceExecutionContext = maintenanceContext;
       if (this.cancellation) await abortable(this.cancellation, controller.signal);
       this.lastUsedAt = Date.now();
-      if (this.resumePending && this.state !== 'crashed') {
+      if (!quick && this.resumePending && this.state !== 'crashed') {
         yield { kind: 'retry_start', detail: 'Restoring original Claude session' };
       }
-      if (this.retirement) {
+      if (!quick && this.retirement) {
         yield { kind: 'retry_start', detail: 'Waiting for previous Claude task to stop' };
         await abortable(this.retirement, controller.signal);
       }
-      this.turnPermissionMode = this.host.permissions.mode(this.owner, this.ownerUserId);
+      this.turnPermissionMode = input?.permissionMode ?? this.host.permissions.mode(this.owner, this.ownerUserId);
       const desiredPermissionMode = this.modes.desiredNativeMode();
-      if (this.child && desiredPermissionMode !== this.modes.nativePermissionMode) {
+      if (!quick && this.child && desiredPermissionMode !== this.modes.nativePermissionMode) {
         yield { kind: 'retry_start', detail: 'Applying permission mode' };
         if (!this.transport) throw new Error('Claude SDK transport is unavailable');
         try {
@@ -542,7 +546,7 @@ export class ClaudeSession implements AgentSession {
           await this.retireProcess();
           throw error;
         }
-        yield { kind: 'retry_end' };
+        if (!quick) yield { kind: 'retry_end' };
       }
       // Before the crash check: a CLI that dies while this waits on it is
       // restored below, like one that died before the turn began.
@@ -562,22 +566,22 @@ export class ClaudeSession implements AgentSession {
             ? `Claude stopped before its native session was initialized: ${this.lastFailure} No replacement session was created.`
             : 'Claude stopped before its native session was initialized. No replacement session was created.');
         }
-        yield { kind: 'retry_start', detail: 'Restoring original Claude session' };
+        if (!quick) yield { kind: 'retry_start', detail: 'Restoring original Claude session' };
         const tResume = this.perf.now();
         if (this.child) await abortable(this.retireProcess(), controller.signal);
         await this.spawnResume(this.externalSessionId);
         this.perf.measure('claude:send_spawn_resume', tResume, { sid: this.id });
       }
       controller.signal.throwIfAborted();
-      await refreshAgentRunTools(this.core, controller.signal);
+      if (!quick) await refreshAgentRunTools(this.core, controller.signal);
       // Non-image attachments have no stream-json block type, so name them by
       // path rather than dropping them silently; the CLI can Read them itself.
       // Images are fitted to the model's limits before the turn starts, so a
       // cancel while that runs ends the turn here.
-      const { images: imageAttachments, promptNote } = prepareAttachments(input?.attachments, text);
+      const { images: imageAttachments, promptNote } = prepareAttachments(quick ? undefined : input?.attachments, text);
       const imageBlocks = await abortable(buildClaudeImageBlocks(imageAttachments, controller.signal), controller.signal);
 
-      const skill = input?.skill;
+      const skill = quick ? undefined : input?.skill;
       const skillCommand = skill ? await this.skills.commandFor(skill, controller.signal) : null;
       // That may have waited for a process that has died since.
       if (skill && ((this.state as SessionState) === 'crashed' || (this.state as SessionState) === 'disposed')) {
@@ -589,8 +593,8 @@ export class ClaudeSession implements AgentSession {
       // Inject per-chat preamble on the first real turn, then mark consumed.
       // Empty prefix is a no-op. The warm-init turn does NOT pass through
       // this branch — it uses its own envelope path in warmInit().
-      const turnPrefix = this.firstTurnPrefixConsumed || !this.firstTurnPrefix ? '' : `${this.firstTurnPrefix}\n\n---\n\n`;
-      this.firstTurnPrefixConsumed = true;
+      const turnPrefix = quick || this.firstTurnPrefixConsumed || !this.firstTurnPrefix ? '' : `${this.firstTurnPrefix}\n\n---\n\n`;
+      if (!quick) this.firstTurnPrefixConsumed = true;
       // A skill the CLI does not run itself reaches the model as its text, then the turn's.
       const outgoingText = turnPrefix + (skill && !skillCommand ? expandSkillPrompt(skill, text) : text);
 
@@ -598,7 +602,7 @@ export class ClaudeSession implements AgentSession {
       // fork/branch transcripts don't accumulate reminder noise. A skill
       // turn follows the skill's own output rules instead.
       const userTurnCount = this.history.filter(m => m.role === 'user').length + 1;
-      const reminder = skill ? (this.host.prompt.skillTurnNote?.() ?? '')
+      const reminder = quick ? '' : skill ? (this.host.prompt.skillTurnNote?.() ?? '')
         : (this.host.profile.isRestricted(this.toolProfile) || this.toolProfile?.assistant) ? '' : this.host.prompt.followUpsTurnReminder(
           userTurnCount,
           false,
@@ -611,7 +615,7 @@ export class ClaudeSession implements AgentSession {
       // History keeps a skill turn as its command: the skill's text is the model's.
       const skillContext = skill ? skillContextText(text, skill.args) : '';
       this.history.push({ role: 'user', content: skill ? turnPrefix + skillHistoryText(skill, text) : outgoingText });
-      this.markTranslatorTurnStart?.();
+      if (!quick) this.markTranslatorTurnStart?.();
       this.pendingSteers.clear();
       this.turnSteers.clear();
       this.heldTurnEnd = false;
@@ -681,7 +685,7 @@ export class ClaudeSession implements AgentSession {
             }
           }
         }
-        yield ev;
+        if (!quick || isQuickEvent(ev)) yield ev;
       }
       if (assistantChunks.length > 0) {
         this.history.push({ role: 'assistant', content: assistantChunks.join('') });
@@ -704,6 +708,7 @@ export class ClaudeSession implements AgentSession {
         await this.retireProcess().catch(() => {});
       }
       if (this.cancellation) await this.cancellation;
+      if (this.quickTurn === controller) this.quickTurn = null;
       if (this.turnAbort === controller) this.turnAbort = null;
       if (this.activePageTurnAttribution === pageTurnAttribution) this.activePageTurnAttribution = null;
       if (this.activeMaintenanceExecutionContext === maintenanceContext) this.activeMaintenanceExecutionContext = null;

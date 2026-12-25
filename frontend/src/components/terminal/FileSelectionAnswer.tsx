@@ -87,14 +87,11 @@ export default function FileSelectionAnswer({ nodeId, question, range, container
     return undefined;
   }, [node?.messages]);
   const answer = assistant ? visibleMessageText(assistant) : '';
-  const needsAttention = !!node?.pendingPermission || !!(node?.pendingUserInput && !node.pendingUserInput.resolved);
   const status = node?.status === 'error'
     ? node.error || 'The answer failed.'
-    : needsAttention
-      ? 'AI needs your input. Open the full chat to continue.'
-      : !answer
-        ? node?.runtimeActivity || (node?.status === 'streaming' ? 'Thinking…' : 'Starting…')
-        : null;
+    : !answer
+      ? 'loading'
+      : null;
   if (!geometry) return null;
 
   const placement = placeFileSelectionAnswer(geometry.anchor, window.innerWidth);
@@ -117,7 +114,15 @@ export default function FileSelectionAnswer({ nodeId, question, range, container
       </header>
       <div className="file-inline-answer__body" aria-live="polite">
         {answer ? <StreamingMarkdownContent text={answer} size="sm" className={TERM_PROSE_CLASS} features={UNTRUSTED_MARKDOWN} /> : null}
-        {status ? <div className={node?.status === 'error' ? 'file-inline-answer__status is-error' : 'file-inline-answer__status'} role="status">{status}</div> : null}
+        {status === 'loading' ? (
+          <div className="file-inline-answer__status" aria-label="Loading" role="status">
+            <span className="typing-dot" />
+            <span className="typing-dot" style={{ animationDelay: '.15s' }} />
+            <span className="typing-dot" style={{ animationDelay: '.3s' }} />
+          </div>
+        ) : status ? (
+          <div className={node?.status === 'error' ? 'file-inline-answer__status is-error' : 'file-inline-answer__status'} role="status">{status}</div>
+        ) : null}
       </div>
     </section>
   </>, document.body);

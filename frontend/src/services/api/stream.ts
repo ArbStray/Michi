@@ -141,6 +141,7 @@ export function streamMessage(
     /** Generated before POST so replay is possible before the first frame. */
     turnId?: string;
     displayText?: string;
+    quickAnswer?: true;
     enableKiroSidecarTitle?: boolean;
     userMetadata?: {
       quotedText?: string;
@@ -172,6 +173,8 @@ export function streamMessage(
   // The server requires nodeId for a durable foreground turn. Preserve the
   // legacy no-node helper behavior used by a few lightweight callers/tests.
   const clientTurnId = nodeId ? (durable?.turnId ?? randomUuid()) : '';
+  const quickTurnIds = new Set<string>();
+  if (clientTurnId && durable?.quickAnswer) quickTurnIds.add(clientTurnId);
   if (clientTurnId) locallyOwnedTurns.add(ownedTurnKey(nodeId, clientTurnId));
   let resumeTurnId = clientTurnId;
   let resumeSeq = -1;
@@ -271,6 +274,7 @@ export function streamMessage(
       if (clientTurnId) payload.turnId = clientTurnId;
       if (nodeId) payload.nodeId = nodeId;
       if (durable?.displayText !== undefined) payload.displayText = durable.displayText;
+      if (durable?.quickAnswer) payload.quickAnswer = true;
       if (durable?.enableKiroSidecarTitle !== undefined) {
         payload.enableKiroSidecarTitle = durable.enableKiroSidecarTitle;
       }
@@ -354,7 +358,7 @@ export function streamMessage(
           terminalSeen = true;
           clearWatchdog();
         }
-        dispatchChatStreamEvent(parsed, acceptedHandlers);
+        dispatchChatStreamEvent(parsed, acceptedHandlers, quickTurnIds);
       }, { onRead: () => armWatchdog(), shouldStop: () => cancelledByUser });
       // A foreground runner can outlive its first HTTP response. Reattach to
       // the same immutable turn/cursor rather than handing it to background
@@ -596,6 +600,14 @@ export function subscribeChat(
   } = {},
 ): () => void {
   if (from.turnId) locallyOwnedTurns.add(ownedTurnKey(chatId, from.turnId));
+  const quickTurnIds = new Set<string>();
+  const guardedHandlers: StreamHandlers = {
+    ...handlers,
+    onEnvelope: (envelope) => {
+      if (envelope.quickAnswer && envelope.turnId) quickTurnIds.add(envelope.turnId);
+      return handlers.onEnvelope?.(envelope);
+    },
+  };
   const controller = new AbortController();
   let stopped = false;
   let watchdog: ReturnType<typeof setTimeout> | null = null;
@@ -635,7 +647,7 @@ export function subscribeChat(
         const parsed = parseChatStreamEvent(evt, data);
         if (parsed) {
           opts.onEvent?.(parsed);
-          dispatchChatStreamEvent(parsed, handlers);
+          dispatchChatStreamEvent(parsed, guardedHandlers, quickTurnIds);
         }
       }, { onRead: () => armWatchdog(), shouldStop: () => stopped });
     } catch (err) {
@@ -865,6 +877,10 @@ export function subscribeBackground(
   };
   // Chats whose replay gap installed a snapshot on this subscription.
   const installedGaps = new Map<string, { gapTurnId: string; turnId: string; seq: number }>();
+  const quickTurnIds = new Set<string>();
+  const rememberQuick = (envelope: ChatStreamEnvelope) => {
+    if (envelope.quickAnswer && envelope.turnId) quickTurnIds.add(envelope.turnId);
+  };
   const resyncIfBehind = (frame: ChatStreamEnvelope) => {
     if (typeof frame.seq === 'number' && opts.resyncFor?.(frame)) throw new BackgroundResync();
   };
@@ -874,7 +890,15 @@ export function subscribeBackground(
     const event = afterInstalledGap(parsed, installedGaps.get(chatId));
     if (!event) return;
     resyncIfBehind(event.data);
-    dispatchChatStreamEvent(event, handlersForChat(chatId, event.data.nodeId));
+    const handlers = handlersForChat(chatId, event.data.nodeId);
+    const observedHandlers: StreamHandlers = {
+      ...handlers,
+      onEnvelope: (envelope) => {
+        rememberQuick(envelope);
+        return handlers.onEnvelope?.(envelope);
+      },
+    };
+    dispatchChatStreamEvent(event, observedHandlers, quickTurnIds);
   };
   // A frame this build cannot read (an event a newer backend added) still
   // takes its place in the turn: the cursor moves past it, so the frames
@@ -890,6 +914,7 @@ export function subscribeBackground(
       ...(typeof data.assistantId === 'string' ? { assistantId: data.assistantId } : {}),
     };
     if (locallyOwnedTurns.has(ownedTurnKey(frame.nodeId ?? data.chatId, data.turnId))) return;
+    rememberQuick(frame);
     resyncIfBehind(frame);
     handlersForChat(data.chatId, frame.nodeId).onEnvelope?.(frame);
   };

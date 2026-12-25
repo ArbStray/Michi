@@ -1,4 +1,4 @@
-import type { AgentCommand, AgentSessionState } from 'michi-shared';
+import type { AgentCommand, AgentSessionState, ChatPermissionMode } from 'michi-shared';
 import type {
   EventConfidence,
   EventSource,
@@ -27,6 +27,10 @@ export interface ChatMessage {
 }
 
 export interface AgentTurnInput {
+  /** Host-authorized, one-shot direct answer: native tools and questions are declined. */
+  quickAnswer?: true;
+  /** Host-authorized permission for this turn only; the next turn reads the chat's stored mode again. */
+  permissionMode?: ChatPermissionMode;
   /** Server-owned identities used to associate native fork points with this turn. */
   turnId?: string;
   assistantMessageId?: string;

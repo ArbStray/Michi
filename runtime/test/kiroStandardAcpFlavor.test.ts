@@ -27,6 +27,7 @@ import {
 import type { AcpLaunch } from '../src/adapters/kiro/kiroAcpProfile';
 import type { HostPermissionDecision } from '../src/contract/host';
 import type { RuntimePermissionBroker } from '../src/contract/types';
+import { ACPError } from '../src/adapters/kiro/acpClient';
 import { headless, interactive } from './owners';
 
 const tempDirs: string[] = [];
@@ -100,7 +101,7 @@ function fakeClient() {
             client.prompts.push({ text, blocks });
             for (;;) {
                 while (queue.length) {
-                    const update = queue.shift()!;
+                const update = queue.shift()!;
                     yield update;
                     if (update.sessionUpdate === 'turn_end') return;
                 }
@@ -111,6 +112,8 @@ function fakeClient() {
         respondToPermission(requestId: number, optionId: string) { client.responses.push([requestId, optionId]); },
         respondToPermissionKind(requestId: number, kind: string) { client.responses.push([requestId, kind]); },
         cancelPermission(requestId: number) { client.cancels.push(requestId); },
+        respondToUserInput() { return true; },
+        skipUserInput() { return true; },
     };
     return client;
 }
@@ -130,7 +133,20 @@ function standIn(client: FakeClient, options: { standard?: boolean; flavor?: Acp
         getCurrentModel: () => null,
         respondToPermission: (_sid: string, requestId: number, optionId: string) => client.respondToPermission(requestId, optionId),
         cancelPermission: (_sid: string, requestId: number) => client.cancelPermission(requestId),
+        respondToUserInput: (_sid: string, requestId: number, answers: unknown) => client.respondToUserInput(requestId, answers),
+        skipUserInput: (_sid: string, requestId: number) => (client as any).skipUserInput?.(requestId) ?? false,
     } as unknown as AcpAgentRuntime;
+}
+
+/** A fake client whose prompt fails once, and records the retries it is given. */
+function failingClient(error: Error) {
+    const client = fakeClient();
+    const prompts: string[] = [];
+    client.prompt = async function* (_sid: string, text: string) {
+        prompts.push(text);
+        throw error;
+    };
+    return { client, prompts };
 }
 
 /** A turn read in the background: its events so far, and a wait for one. */
@@ -564,6 +580,37 @@ describe('AcpAgentSession usage of a standard ACP agent', () => {
 });
 
 describe('AcpAgentSession approvals of a standard ACP agent', () => {
+    it('a quick answer skips a question and approval without inventing a tool-card settlement', async () => {
+        const client = fakeClient();
+        const skipped = [] as Array<[string, number]>;
+        const runtime = standIn(client);
+        runtime.skipUserInput = (requestId: number) => { skipped.push([0, requestId]); };
+        const session = new AcpAgentSession('node', 'sid', runtime, '/w', { owner: interactive('node') });
+        const turn = startTurn(session, { quickAnswer: true });
+        client.push({
+            sessionUpdate: 'tool_call', toolCallId: 'call_1', name: 'write_file', kind: 'edit', title: 'File hello.txt',
+            status: 'pending', rawInput: { Path: '/w/hello.txt', Content: 'hi' },
+        });
+        client.push(permissionRequest(1));
+        client.push({sessionUpdate:'user_input_request',requestId:2,questions:[{question:'Which file?'}]});
+        client.push({sessionUpdate:'agent_message_chunk',content:{type:'text',text:'brief answer'}});
+        client.push({sessionUpdate:'turn_end',stopReason:'end_turn'});
+        await turn.done;
+        assert.deepEqual(client.responses, [[1, 'deny']]);
+        assert.deepEqual(skipped, [[0, 2]]);
+        assert.deepEqual(client.injected, [], 'the question has no tool-call identity to settle');
+        assert.deepEqual(turn.events.map((event) => event.kind), ['chunk', 'turn_end']);
+        assert.equal(turn.events[0].text, 'brief answer');
+    });
+
+    it('a quick answer does not automatically resend a failed prompt', async () => {
+        const { client, prompts } = failingClient(new ACPError('Response stream error', { rpcData: { code: 'prompt_submitted' } }));
+        const session = new AcpAgentSession('node', 'sid', standIn(client), '/w', { owner: interactive('node') });
+        const turn = startTurn(session, { quickAnswer: true });
+        await assert.rejects(turn.done, /Response stream error/);
+        assert.equal(prompts.length, 1);
+    });
+
     it("names the tool by the agent's name, so it can be trusted, and a trusted tool asks no more", async () => {
         const client = fakeClient();
         const session = new AcpAgentSession('node', 'sid', standIn(client), '/w', { owner: interactive('node') });

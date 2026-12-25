@@ -237,11 +237,18 @@ export default function FilePane({ item, standalone = false, preview, onViewMode
       if (captured.target && !standalone) {
         const selection = validatedSelection(captured);
         if (!selection?.target) return false;
+        if (!range) {
+          setFeedbackError('Select the passage again so the answer can stay beside it.');
+          return false;
+        }
+        setFeedbackError(null);
         void createChildChat(
           selection.target.nodeId,
           formatQuotedMessage(quoted, prompt, selection.source),
           { quotedText: quoted, displayText: prompt, quoteSource: selection.source },
+          { quickAnswer: true, focus: false },
         ).catch(() => {});
+        setInlineAnswer({ nodeId: selection.target.nodeId, question: prompt, range: range.cloneRange() });
         return true;
       }
       if (!standalone && targetOptionsFor(captured.source.snapshot).length > 0) {
@@ -259,7 +266,7 @@ export default function FilePane({ item, standalone = false, preview, onViewMode
       }
       setFeedbackError(null);
       sendMessage(nodeId, formatNewChatQuotedMessage(quoted, prompt, captured.source), {
-        quotedText: quoted, displayText: prompt, quoteSource: captured.source,
+        quotedText: quoted, displayText: prompt, quoteSource: captured.source, quickAnswer: true,
       });
       setInlineAnswer({ nodeId, question: prompt, range: range.cloneRange() });
       return true;

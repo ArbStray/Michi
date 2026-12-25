@@ -92,7 +92,7 @@ describe('FilePane captured feedback', () => {
   it('retains the same source on comment and branch and does not guess a legacy destination', async () => {
     const view = render(<FilePane item={item} />); await loaded(view.container);
     let context: unknown; act(() => { context = capture(view.container); });
-    act(() => { H.props!.onComment('selected', 'note', undefined, context); H.props!.onBranch('selected', 'why?', undefined, undefined, context); });
+    act(() => { H.props!.onComment('selected', 'note', undefined, context); expect(H.props!.onBranch('selected', 'why?', undefined, selectedRange(view.container), context)).toBe(true); });
     expect(H.comment.mock.calls[0][3].snapshot.contentHash).toHaveLength(64);
     expect(H.branch.mock.calls[0][1]).toContain('already-read version');
     expect(H.branch.mock.calls[0][2].quoteSource).toEqual(H.comment.mock.calls[0][3]);
@@ -136,6 +136,22 @@ describe('FilePane captured feedback', () => {
     expect(H.comment.mock.calls[0][0]).toBe('b');
   });
 
+  it('answers an existing target inline without drawing focus until its full chat opens', async () => {
+    const view = render(<FilePane item={item} />); await loaded(view.container);
+    let context: unknown; act(() => {context = capture(view.container);});
+    const picker = render(<>{H.props!.renderSelectionContext!(context, next => {context = next;})}</>);
+    fireEvent.change(picker.getByLabelText('File feedback thread'), {target:{value:'a'}});
+    const range = selectedRange(view.container);
+    act(() => {expect(H.props!.onBranch('selected', 'why?', undefined, range, context)).toBe(true);});
+    const wirePrompt = H.branch.mock.calls[0][1] as string;
+    expect(wirePrompt.endsWith("User's branch question:\nwhy?")).toBe(true);
+    expect(H.branch).toHaveBeenCalledWith('a', wirePrompt, expect.anything(), {quickAnswer:true,focus:false});
+    expect(H.branch.mock.calls[0][2]).toMatchObject({ displayText:'why?', quotedText:'selected', quoteSource:(context as { source: unknown }).source });
+    expect(H.inline).toMatchObject({nodeId:'a',question:'why?'});
+    expect(H.inline!.range.toString()).toBe('selected 中文🙂 passage');
+    expect(H.focus).not.toHaveBeenCalled(); expect(H.activate).not.toHaveBeenCalled();
+  });
+
   it('starts the first chat from a file selection when the workspace has no conversations', async () => {
     H.nodes = {};
     H.projects = [{ ...H.projects[0], chatIds: [], edges: [], trees: [], activeTreeId: null }];
@@ -148,6 +164,7 @@ describe('FilePane captured feedback', () => {
     expect(H.createThread).toHaveBeenCalledTimes(1);
     expect(H.send).toHaveBeenCalledWith('first-chat', expect.stringContaining("User's question:\nexplain this"), expect.objectContaining({
       displayText: 'explain this',
+      quickAnswer: true,
       quoteSource: expect.objectContaining({ filePath: '/doc.txt' }),
     }));
     expect(H.branch).not.toHaveBeenCalled();

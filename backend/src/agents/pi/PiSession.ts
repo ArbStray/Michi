@@ -307,6 +307,11 @@ export class PiSession implements AgentSession {
      */
     private activePush: ((ev: NormalizedEvent) => void) | undefined;
     private turnAbort: AbortController | undefined;
+    private quickTurn: AbortController | undefined;
+
+    private isQuickTurn(): boolean {
+        return this.quickTurn !== undefined && this.quickTurn === this.turnAbort;
+    }
     private activePageTurnAttribution: { turnId: string; assistantId: string } | null = null;
     private activeMaintenanceExecutionContext: MaintenanceExecutionContext | null = null;
     private inFlightPrompt: Promise<void> | undefined;
@@ -331,11 +336,11 @@ export class PiSession implements AgentSession {
     private readonly extensionNotices: NormalizedEvent[] = [];
     /** Pi SDK extension dialogs use ask_user's channel; their notices are turn warnings (piExtensionUi). */
     private readonly extensionUi: PiExtensionUiHost = {
-        activeTurn: () => this.activePush && this.turnAbort && !this.turnAbort.signal.aborted ? this.turnAbort.signal : undefined,
+        activeTurn: () => this.activePush && this.turnAbort && !this.isQuickTurn() && !this.turnAbort.signal.aborted ? this.turnAbort.signal : undefined,
         requestUserInput: (questions, dismiss) => this.requestUserInput(questions, undefined, dismiss),
         notify: (notice) => {
             const event: NormalizedEvent = { kind: 'warning', ...notice };
-            if (this.activePush) this.activePush(event);
+            if (this.activePush && !this.isQuickTurn()) this.activePush(event);
             else if (this.extensionNotices.length < 10) this.extensionNotices.push(event);
         },
     };
@@ -541,9 +546,10 @@ export class PiSession implements AgentSession {
         }
         const maintenanceContext = this.maintenanceContextForSend(input);
         this.clearMcpIdleRelease();
-        this.turnPermissionMode = chatPermissionMode(this.owner, this.ownerUserId);
+        this.turnPermissionMode = input?.permissionMode ?? chatPermissionMode(this.owner, this.ownerUserId);
         const controller = new AbortController();
         this.turnAbort = controller;
+        if (input?.quickAnswer) this.quickTurn = controller;
         this.nativeTurnEnded = false;
         const pageTurnAttribution = pageAttributionFor(input, this.owner);
 
@@ -559,7 +565,7 @@ export class PiSession implements AgentSession {
             for await (const ev of this.runTurn(rawUserText, controller.signal, input)) {
                 if (ev.kind === 'turn_end') this.nativeTurnEnded = true;
                 if (ev.kind === "chunk") buf.push(ev.text);
-                yield ev;
+                if (!input?.quickAnswer || ev.kind === 'chunk' || ev.kind === 'runtime_error' || ev.kind === 'turn_end') yield ev;
                 if (ev.kind === "turn_end") break;
             }
         } catch (error) {
@@ -583,6 +589,7 @@ export class PiSession implements AgentSession {
             this.pendingAssistantBuf = undefined;
             try { await this.onTurnSettled(); }
             finally {
+                if (this.quickTurn === controller) this.quickTurn = undefined;
                 if (this.turnAbort === controller) this.turnAbort = undefined;
                 this.armMcpIdleRelease();
             }
@@ -627,7 +634,7 @@ export class PiSession implements AgentSession {
      * reasoning and tools, building the Agent on first use. Turns run it before
      * prompting; manual compaction runs it between turns. Yields setup warnings.
      */
-    private async *prepareTurn(signal: AbortSignal): AsyncGenerator<NormalizedEvent, { model: any; modelAttempts: any[]; provider: string }> {
+    private async *prepareTurn(signal: AbortSignal, quick = false): AsyncGenerator<NormalizedEvent, { model: any; modelAttempts: any[]; provider: string }> {
         // Runtime ownership is required for durable Agent Runs even on local
         // desktop installs (where the synthetic owner is "local-user"). Do
         // not confuse that audit identity with a cloud BYOK credential owner:
@@ -678,8 +685,8 @@ export class PiSession implements AgentSession {
             return streamSimpleWithFallback(piMod, upstreamProvider, modelAttempts, c,
                 { ...options, ...(apiKey ? { apiKey } : {}), ...bedrock?.streamOptions,
                     ...(endpoint && { fetch: customEndpointFetch(endpoint.baseUrl, 'chat/completions') }) }, bedrock?.authRetry, {
-                onRetry: (detail) => this.activePush?.({ kind: 'retry_start', detail }),
-                onRecovered: () => this.activePush?.({ kind: 'retry_end' }),
+                onRetry: (detail) => { if (!this.isQuickTurn()) this.activePush?.({ kind: 'retry_start', detail }); },
+                onRecovered: () => { if (!this.isQuickTurn()) this.activePush?.({ kind: 'retry_end' }); },
             });
         };
 
@@ -688,9 +695,9 @@ export class PiSession implements AgentSession {
 
         // Retry only failed MCP setup on later turns. Connected servers remain
         // session-scoped; a partial first catalog must not become permanent.
-        const mcpTools = this.applyMcpExposure(isMetaAgentProfile(this.toolProfile) ? [] : await this.initMcpTools(Type, signal));
+        const mcpTools = quick ? [] : this.applyMcpExposure(isMetaAgentProfile(this.toolProfile) ? [] : await this.initMcpTools(Type, signal));
         signal.throwIfAborted();
-        for (const warning of this.mcpWarnings.splice(0)) yield warning;
+        for (const warning of this.mcpWarnings.splice(0)) if (!quick) yield warning;
         if (this.agent) {
             const invoker = resolveAgentRunToolsForSession(this.bridge, {
                 runtimeId: this.runtimeId, sessionId: this.id, owner: this.owner,
@@ -711,8 +718,10 @@ export class PiSession implements AgentSession {
                 ...mcpTools.filter((tool) => this.isToolAllowed(tool.name)),
             ];
             this.hostTools = tools;
-            if (this.agent.updateTools) await this.agent.updateTools(tools);
-            else this.agent.state.tools = tools;
+            if (!quick) {
+                if (this.agent.updateTools) await this.agent.updateTools(tools);
+                else this.agent.state.tools = tools;
+            }
         }
 
         // Lazily build the Agent on the first turn (and reuse on subsequent turns).
@@ -821,6 +830,7 @@ export class PiSession implements AgentSession {
                     signal?: AbortSignal,
                 ): Promise<{ block: boolean; reason?: string } | undefined> => {
                     signal?.throwIfAborted();
+                    if (this.isQuickTurn()) return { block: true, reason: 'Quick answers cannot use tools' };
                     if (isAssistantProfile(this.toolProfile) && isMetaAgentProfile(this.toolProfile)) {
                         // A check-in's tools enforce their own rules; only this session's allow-list runs (DESIGN-v2 §2.5).
                         return piAssistantToolDecision(bcCtx.toolCall.name, this.toolProfile) === "allow"
@@ -933,7 +943,8 @@ export class PiSession implements AgentSession {
     }
 
     private async *runTurn(rawText: string, signal: AbortSignal, input?: AgentTurnInput): AsyncIterableIterator<NormalizedEvent> {
-        const { model, modelAttempts, provider } = yield* this.prepareTurn(signal);
+        const quick = input?.quickAnswer === true;
+        const { model, modelAttempts, provider } = yield* this.prepareTurn(signal, quick);
 
         // A skill turn opens the person's text with Pi's own skill block, the
         // way Pi expands /skill:name; Michi's context still goes ahead of it.
@@ -942,10 +953,10 @@ export class PiSession implements AgentSession {
         const skill = input?.skill;
         if (skill?.path) this.skillDirs.add(path.dirname(skill.path));
         const userText = skill ? expandSkillPrompt(skill, rawText) : rawText;
-        const promptText = this.firstUserPrimed || !this.firstUserGlue || skill
+        const promptText = quick || this.firstUserPrimed || !this.firstUserGlue || skill
             ? userText
             : `${this.firstUserGlue}\n\n${userText}`;
-        this.firstUserPrimed = true;
+        if (!quick) this.firstUserPrimed = true;
 
 
         this.declinedToolCalls.clear();
@@ -1014,7 +1025,7 @@ export class PiSession implements AgentSession {
         // them natively) and non-image files were invisible. Images now go as
         // native blocks; everything else is named by path so the agent can open
         // it with Michi's read tool.
-        const { images, promptNote } = prepareAttachments(input?.attachments, promptText);
+        const { images, promptNote } = prepareAttachments(quick ? undefined : input?.attachments, promptText);
         // pi-ai swaps image blocks for placeholder text per attempt, by that
         // attempt's own model. So the blocks always stay in the message (history
         // and fallback attempts keep them); this only decides whether to warn.
@@ -1023,21 +1034,21 @@ export class PiSession implements AgentSession {
         const anyAttemptSeesImages = modelAttempts.some(attemptSeesImages);
         const primarySeesImages = attemptSeesImages(model);
         const imagesUnseen = images.length > 0 && !anyAttemptSeesImages;
-        const imageBlocks = await buildPiImageBlocks(images, signal);
+        const imageBlocks = quick ? [] : await buildPiImageBlocks(images, signal);
         if (images.length > 0 && !primarySeesImages) {
             const modelName = (model as any).name ?? (model as any).id;
             const count = `${images.length} attached image${images.length === 1 ? '' : 's'}`;
             const modelLocked = getProviderInfo(provider)?.modelLocked === true;
-            push({
+            if (!quick) push({
                 kind: 'warning', source: 'pi', category: 'configuration', code: 'PI_MODEL_NO_IMAGE_INPUT',
                 message: anyAttemptSeesImages
                     ? `${modelName} does not accept images; ${count} will only be shown to the fallback model if it is used.`
                     : `${modelName} does not accept images; ${count} ${images.length === 1 ? 'was' : 'were'} not shown to it.${modelLocked ? '' : ' Choose a vision model to include them.'}`,
             });
         }
-        const textWithReminder = (this.workMode === 'plan' ? planModeTurnNote() : '')
+        const textWithReminder = (quick ? '' : (this.workMode === 'plan' ? planModeTurnNote() : ''))
             + turnContextPrefix(maintenancePromptPrefix(input?.maintenanceContext), input)
-            + promptText + promptNote + (imagesUnseen ? textOnlyModelImageNote(images, promptText) : '') + (skill ? SKILL_TURN_NOTE : followUpReminder(userTurnCount, this.enableFollowUps));
+            + promptText + (quick ? '' : promptNote + (imagesUnseen ? textOnlyModelImageNote(images, promptText) : '') + (skill ? SKILL_TURN_NOTE : followUpReminder(userTurnCount, this.enableFollowUps)));
 
         // Kick off the prompt; don't await it here — yield events as they arrive.
         signal.throwIfAborted();
@@ -1198,7 +1209,7 @@ export class PiSession implements AgentSession {
     ): Promise<string | null> {
         // The turn the request is pushed on, so its resolution reaches that turn.
         const push = this.activePush;
-        if (!push || signal?.aborted) return null;
+        if (!push || signal?.aborted || this.isQuickTurn()) return null;
         const { toolCallId, forcedReason, planReview } = ask;
         const requestId = nextInteractionRequestId();
         const options: PermissionOption[] = planReview ?? (forcedReason !== undefined ? forcedApprovalOptions()
@@ -1255,7 +1266,7 @@ export class PiSession implements AgentSession {
     private async requestUserInput(questions: UserInputQuestion[], signal?: AbortSignal, dismiss?: AbortSignal): Promise<UserInputAnswer[] | null> {
         const push = this.activePush;
         const turn = this.turnAbort?.signal;
-        if (!push || !turn || turn.aborted || signal?.aborted || dismiss?.aborted) return null;
+        if (!push || !turn || this.isQuickTurn() || turn.aborted || signal?.aborted || dismiss?.aborted) return null;
         let release!: () => void;
         const mine = new Promise<void>((resolve) => { release = resolve; });
         const previous = this.userInputGate;

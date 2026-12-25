@@ -32,7 +32,10 @@ describe('FileSelectionAnswer', () => {
     const onOpenChat = vi.fn();
     const view = render(<FileSelectionAnswer nodeId="n1" question="Why?" range={range} containerRef={{ current: container }} onClose={onClose} onOpenChat={onOpenChat} />);
     expect(screen.getByRole('dialog', { name: 'AI answer for selection' }).getAttribute('style')).toContain('translateY(-100%)');
-    expect(screen.getByText('Thinking…')).toBeTruthy();
+    const loading = screen.getByRole('status', { name: 'Loading' });
+    expect(loading.querySelectorAll('.typing-dot')).toHaveLength(3);
+    expect(screen.queryByText('Thinking…')).toBeNull();
+    expect(screen.queryByText('Starting…')).toBeNull();
     H.node = { ...H.node!, status: 'idle', messages: [{ id: 'a1', role: 'assistant', text: '', toolCalls: [], streaming: false, blocks: [{ id: 'b1', kind: 'answer', rawText: 'The answer streams here.' }] }] };
     view.rerender(<FileSelectionAnswer nodeId="n1" question="Why?" range={range} containerRef={{ current: container }} onClose={onClose} onOpenChat={onOpenChat} />);
     expect(H.markdown).toBe('The answer streams here.');

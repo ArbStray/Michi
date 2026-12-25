@@ -51,7 +51,7 @@ import { injectedHostEvent } from "./kiroHostEvents";
 import { KIRO_APPROVE_FOR_ME_PRESET, KIRO_METADATA_DONE_SENTINEL, restrictedSessionName, type KiroPageTurnAttribution } from "./kiroProtocol";
 import { describeLinkedImages, imageMimeType, prepareAttachments, readInlineImages, type ResolvedAttachment } from "../../core/attachments";
 import { expandSkillPrompt, skillHistoryText } from "../../core/skills";
-import { turnContextPrefix } from "../../core/turnText";
+import { isQuickEvent, turnContextPrefix } from "../../core/turnText";
 import { classifyAcpError, isRetryable, KiroCancelRecoveryBusyError, needsRespawn, retryReason, toErrorKind } from "./acpErrors";
 import { providerBoundaryErrorCode } from "../../core/providerTurnError";
 import { reportUnknownNativeEvent } from "../../core/unknownNativeEvents";
@@ -265,6 +265,8 @@ export class AcpAgentSession implements AgentSession {
     private history: ChatMessage[] = [];
     private pendingAssistantBuf: string[] | undefined;
     private activeTurn: AbortController | null = null;
+    private quickTurn: AbortController | null = null;
+    private isQuickAnswerTurn(): boolean { return this.quickTurn !== null && this.quickTurn === this.activeTurn; }
     private nativeTurnEnded = false;
     private compacting = false;
     private activePageTurnAttribution: { turnId: string; assistantId: string } | null = null;
@@ -546,31 +548,33 @@ export class AcpAgentSession implements AgentSession {
         // Kiro V3 leaves a typed `/skill` to the model, and Crew and
         // Antigravity load skills their own way, so the skill's instructions
         // lead the user's part of the prompt, ahead of the text.
-        const userText = input?.skill ? expandSkillPrompt(input.skill, text) : text;
+        const quick = input?.quickAnswer === true;
+        const userText = input?.skill && !quick ? expandSkillPrompt(input.skill, text) : text;
         if (metaAgent) {
             // kiro-cli runs a leading slash command itself (e.g. /agent swap).
             if (userText.trimStart().startsWith('/')) throw new Error(this.commandsOffMessage());
             this.runtime.assertMetaAgentReady(this.nativeSessionId);
         }
-        this.turnPermissionMode = this.runtime.host.permissions.mode(this.owner);
+        this.turnPermissionMode = input?.permissionMode ?? this.runtime.host.permissions.mode(this.owner);
         this.turnGuarded = !!botProfile(this.toolProfile) || this.approvals.turnGuard(this.owner, this.ownerUserId) !== 'none';
         const turn = new AbortController();
         this.activeTurn = turn;
+        if (quick) this.quickTurn = turn;
         this.nativeTurnEnded = false;
         this.touch();
         this.pendingCancelAck = null;
         const pageTurnAttribution = pageAttributionFor(input, this.owner);
         // A branch's transcript of this chat shows the command the user ran, not the skill's whole text.
-        this.history.push({ role: "user", content: input?.skill ? skillHistoryText(input.skill, text) : text });
+        this.history.push({ role: "user", content: input?.skill && !quick ? skillHistoryText(input.skill, text) : text });
 
         // The host's per-turn reminders go to the model only — history stays clean.
         const userTurnCount = this.history.filter(m => m.role === "user").length;
         // Non-image attachments have no ACP block type, so name them by path
         // instead of dropping them silently; kiro-cli can read them itself.
-        const { images: imageAttachments, promptNote } = prepareAttachments(input?.attachments, userText);
+        const { images: imageAttachments, promptNote } = prepareAttachments(quick ? undefined : input?.attachments, userText);
         const linkImages = this.flavor.promptImages === 'resourceLink';
         // A skill turn follows the skill's own output rules instead of Michi's turn metadata.
-        const turnSuffix = metaAgent || this.toolProfile?.assistant || maintenanceContext ? ''
+        const turnSuffix = quick || metaAgent || this.toolProfile?.assistant || maintenanceContext ? ''
             : input?.skill ? (this.runtime.host.prompt.skillTurnNote?.() ?? '')
             : this.runtime.host.prompt.turnSuffix({
                 metadataChannel: this.flavor.prompt.metadataChannel,
@@ -580,9 +584,9 @@ export class AcpAgentSession implements AgentSession {
             });
         const textForModel = turnContextPrefix(this.runtime.host.profile.maintenancePromptPrefix?.(maintenanceContext) ?? '', input)
             + userText + promptNote + (linkImages ? describeLinkedImages(imageAttachments, userText) : '') + turnSuffix
-            + (this.runtime.getMcpSessionReminder?.(this.nativeSessionId, input?.skill ? { skill: true } : undefined) ?? '');
+            + (quick ? '' : this.runtime.getMcpSessionReminder?.(this.nativeSessionId, input?.skill ? { skill: true } : undefined) ?? '');
 
-        const transportText = this.firstMessagePreamble
+        const transportText = this.firstMessagePreamble && !quick
             ? `${this.firstMessagePreamble}\n${textForModel}`
             : textForModel;
         this.firstMessagePreamble = null;
@@ -592,10 +596,10 @@ export class AcpAgentSession implements AgentSession {
             this.activePageTurnAttribution = pageTurnAttribution;
             this.activeMaintenanceExecutionContext = maintenanceContext;
             const imageBlocks = linkImages ? buildImageLinkBlocks(imageAttachments) : await buildKiroImageBlocks(imageAttachments, turn.signal);
-            for await (const ev of this.streamUpdates(transportText, imageBlocks, turn.signal)) {
+            for await (const ev of this.streamUpdates(transportText, imageBlocks, turn.signal, quick)) {
                 if (ev.kind === 'turn_end') this.nativeTurnEnded = true;
                 if (ev.kind === "chunk") buf.push(ev.text);
-                if (ev.kind === 'turn_end' && ev.stopReason !== 'cancelled' && ev.stopReason !== 'error' && input?.assistantMessageId) {
+                if (!quick && ev.kind === 'turn_end' && ev.stopReason !== 'cancelled' && ev.stopReason !== 'error' && input?.assistantMessageId) {
                     await this.runtime.recordForkAnchor?.(this.id, this.nativeSessionId, input);
                 }
                 // The host hears this turn's cancel ack before its end: the
@@ -604,7 +608,7 @@ export class AcpAgentSession implements AgentSession {
                 if (ev.kind === 'turn_end' && ev.stopReason === 'cancelled' && this.activeTurn === turn && cancelAck) {
                     await cancelAck.catch(() => undefined);
                 }
-                yield ev;
+                if (!quick || isQuickEvent(ev)) yield ev;
                 if (ev.kind === "turn_end") break;
             }
             // A catalog change Kiro published mid-turn cancelled it; say why.
@@ -615,6 +619,7 @@ export class AcpAgentSession implements AgentSession {
                 this.history.push({ role: "assistant", content: buf.join("") });
             }
             if (this.activeTurn === turn) {
+                if (this.quickTurn === turn) this.quickTurn = null;
                 this.activeTurn = null;
                 this.pendingAssistantBuf = undefined;
             }
@@ -648,23 +653,23 @@ export class AcpAgentSession implements AgentSession {
      * failed, making an automatic resend unsafe. Durable Run recovery is owned
      * by the Coordinator and uses the persisted ACP session id.
      */
-    private async *streamUpdates(text: string, imageBlocks: AcpPromptBlock[], signal: AbortSignal): AsyncIterableIterator<NormalizedEvent> {
+    private async *streamUpdates(text: string, imageBlocks: AcpPromptBlock[], signal: AbortSignal, quick = false): AsyncIterableIterator<NormalizedEvent> {
         let attempt = 0;
         let retryActive = false;
         while (true) {
             let firstVisibleYielded = false;
             let promptAttempted = false;
             try {
-                for await (const ev of this.runPromptOnce(text, imageBlocks, signal, () => { promptAttempted = true; })) {
+                for await (const ev of this.runPromptOnce(text, imageBlocks, signal, () => { promptAttempted = true; }, quick)) {
                     if (retryActive && ev.kind !== "heartbeat") {
-                        yield { kind: "retry_end" };
+                        if (!quick) yield { kind: "retry_end" };
                         retryActive = false;
                     }
                     if (!["heartbeat", "session_state", "commands"].includes(ev.kind)) firstVisibleYielded = true;
-                    yield ev;
+                    if (!quick || isQuickEvent(ev)) yield ev;
                 }
                 if (retryActive) {
-                    yield { kind: "retry_end" };
+                    if (!quick) yield { kind: "retry_end" };
                     retryActive = false;
                 }
                 return;
@@ -672,7 +677,7 @@ export class AcpAgentSession implements AgentSession {
                 // The retry stays visible while the retried prompt is in flight.
                 // Close it before cancellation or a terminal error is surfaced.
                 if (retryActive) {
-                    yield { kind: "retry_end" };
+                    if (!quick) yield { kind: "retry_end" };
                     retryActive = false;
                 }
                 // A cancelled prompt can fail with a normal connection/transient
@@ -698,7 +703,10 @@ export class AcpAgentSession implements AgentSession {
                 const submitted = err instanceof ACPError && (err.rpcData as { code?: unknown } | undefined)?.code === 'prompt_submitted';
                 const requiresPreflight = this.nativeEngine === 'v3' || !this.flavor.retryAmbiguousV2Prompt;
                 const safeToResend = !submitted && (!promptAttempted || !requiresPreflight || err instanceof ACPRequestNotSentError);
-                const canRetry = safeToResend && attempt === 0 && !firstVisibleYielded && isRetryable(cls);
+                // A quick editor answer never resends: that path is meant to
+                // be a single fast request, and a submitted prompt may already
+                // have acted before its transport failed.
+                const canRetry = !quick && safeToResend && attempt === 0 && !firstVisibleYielded && isRetryable(cls);
                 if (!safeToResend && !submitted && isRetryable(cls) && err instanceof Error) {
                     err.message = `${this.runtime.label} stopped responding after the request was submitted. It may have performed actions. Check the session before retrying. ${err.message}`;
                 }
@@ -712,20 +720,20 @@ export class AcpAgentSession implements AgentSession {
                 // final failure, so a working auto-retry looked like a hang.
                 // Keep this activity open until the retried prompt produces its
                 // first non-heartbeat event, finishes without output, or fails.
-                yield { kind: "retry_start", detail: `${retryReason(cls)}. Retrying (attempt ${attempt})…` };
+                if (!quick) yield { kind: "retry_start", detail: `${retryReason(cls)}. Retrying (attempt ${attempt})…` };
                 retryActive = true;
                 if (needsRespawn(cls)) {
                     let recovered: boolean;
                     try {
                         recovered = await this.runtime.recoverSession(this.nativeSessionId, this.cwd);
                     } catch {
-                        yield { kind: "retry_end" };
+                        if (!quick) yield { kind: "retry_end" };
                         retryActive = false;
                         (err as { acpErrorKind?: string }).acpErrorKind = toErrorKind(cls);
                         throw err;
                     }
                     if (!recovered) {
-                        yield { kind: "retry_end" };
+                        if (!quick) yield { kind: "retry_end" };
                         retryActive = false;
                         (err as { acpErrorKind?: string }).acpErrorKind = toErrorKind(cls);
                         throw err;
@@ -749,7 +757,7 @@ export class AcpAgentSession implements AgentSession {
      * is sent only after the restore, so it is never sent twice. Returns
      * undefined when the turn is stopped while waiting.
      */
-    private async *recoverCancelledSessionWhenFree(signal: AbortSignal): AsyncGenerator<NormalizedEvent, AcpClient | undefined> {
+    private async *recoverCancelledSessionWhenFree(signal: AbortSignal, quick = false): AsyncGenerator<NormalizedEvent, AcpClient | undefined> {
         const startedAt = Date.now();
         let lastSignalAt = startedAt;
         for (;;) {
@@ -761,7 +769,7 @@ export class AcpAgentSession implements AgentSession {
                 workflowRunning = error.workflowRunning;
             }
             lastSignalAt = Date.now();
-            yield {
+            if (!quick) yield {
                 kind: 'retry_start',
                 // A paused workflow never finishes by itself; say what unblocks it.
                 detail: workflowRunning
@@ -776,10 +784,10 @@ export class AcpAgentSession implements AgentSession {
                 // No ACP prompt is running yet, so nothing else keeps the stream alive.
                 if (Date.now() - lastSignalAt >= this.cancelRecoveryHeartbeatMs) {
                     lastSignalAt = Date.now();
-                    yield { kind: 'heartbeat', idleMs: lastSignalAt - startedAt };
+                    if (!quick) yield { kind: 'heartbeat', idleMs: lastSignalAt - startedAt };
                 }
             } while (this.runtime.getClient(this.cwd)?.hasHealthyWork());
-            yield { kind: 'retry_start', detail: 'Restoring original Kiro session' };
+            if (!quick) yield { kind: 'retry_start', detail: 'Restoring original Kiro session' };
         }
     }
 
@@ -791,7 +799,7 @@ export class AcpAgentSession implements AgentSession {
      * `chunk` before rethrowing, so a turn that produced ANY visible output is
      * observable to the wrapper (which then declines to retry).
      */
-    private async *runPromptOnce(text: string, imageBlocks: AcpPromptBlock[], signal: AbortSignal, onPromptAttempt: () => void): AsyncIterableIterator<NormalizedEvent> {
+    private async *runPromptOnce(text: string, imageBlocks: AcpPromptBlock[], signal: AbortSignal, onPromptAttempt: () => void, quick = false): AsyncIterableIterator<NormalizedEvent> {
         this.clearPermissions();
         if (signal.aborted) {
             yield { kind: "turn_end", stopReason: "cancelled" };
@@ -799,9 +807,9 @@ export class AcpAgentSession implements AgentSession {
         }
         let c = await this.runtime.ensureClient(this.cwd);
         if (c.needsSessionRecovery?.(this.nativeSessionId)) {
-            yield { kind: 'retry_start', detail: 'Restoring original Kiro session' };
-            const recovered = yield* this.recoverCancelledSessionWhenFree(signal);
-            yield { kind: 'retry_end' };
+            if (!quick) yield { kind: 'retry_start', detail: 'Restoring original Kiro session' };
+            const recovered = yield* this.recoverCancelledSessionWhenFree(signal, quick);
+            if (!quick) yield { kind: 'retry_end' };
             if (!recovered) {
                 yield { kind: 'turn_end', stopReason: 'cancelled' };
                 return;
@@ -822,7 +830,7 @@ export class AcpAgentSession implements AgentSession {
             // only once the native client is ready to accept this prompt.
             endMcpTurn = this.runtime.beginMcpSessionTurn?.(this.nativeSessionId, () => this.getActivePageTurnAttribution());
             onPromptAttempt();
-            yield* this.translateUpdates(c.prompt(this.nativeSessionId, text, imageBlocks, signal), signal);
+            yield* this.translateUpdates(c.prompt(this.nativeSessionId, text, imageBlocks, signal), signal, quick);
         } finally {
             endMcpTurn?.();
         }
@@ -1050,7 +1058,7 @@ export class AcpAgentSession implements AgentSession {
     }
 
     /** Translate raw kiro `session/update` payloads into NormalizedEvents. */
-    private async *translateUpdates(updates: AsyncIterable<AcpUpdate>, signal: AbortSignal): AsyncIterableIterator<NormalizedEvent> {
+    private async *translateUpdates(updates: AsyncIterable<AcpUpdate>, signal: AbortSignal, quick = false): AsyncIterableIterator<NormalizedEvent> {
         const completionStripper = new TrailingSentinelStripper(KIRO_METADATA_DONE_SENTINEL);
         const steeringParser = new KiroSteeringParser();
         const steeringEvents = (segments: SteeringSegment[]): NormalizedEvent[] => segments.map((segment) =>
@@ -1081,124 +1089,132 @@ export class AcpAgentSession implements AgentSession {
                     yield* toolFileChanges(update, changesByCall, this.declinedToolCalls.has(update.toolCallId));
                 }
                 if (kind === 'session_state') {
-                    yield { kind: 'session_state', state: this.presentState(update.state) };
+                    if (!this.isQuickAnswerTurn()) yield { kind: 'session_state', state: this.presentState(update.state) };
                 } else if (kind === "agent_message_chunk") {
                     const content = update.content;
                     const blocks = Array.isArray(content) ? content : content ? [content] : [];
+                    const isQuick = this.isQuickAnswerTurn();
                     const subtaskId = kiroSubtaskId(update);
                     for (const b of blocks) {
                         if (b && b.type === "text" && b.text) {
                             if (subtaskId) {
-                                yield* narrationEvents(narration.push(subtaskId, update._meta?.kiro?.replayId, b.text));
+                                const events = narrationEvents(narration.push(subtaskId, update._meta?.kiro?.replayId, b.text));
+                                if (!isQuick) yield* events;
                                 continue;
                             }
                             const filtered = completionStripper.push(b.text);
                             if (filtered) yield* steeringEvents(steeringParser.push(filtered));
                         }
                     }
-                } else if (kind === "agent_thought_chunk" && kiroSubtaskId(update)) {
+                } else if (kind === "agent_thought_chunk" && (this.isQuickAnswerTurn() || kiroSubtaskId(update))) {
                     // A subagent's private reasoning is not parent output.
                     continue;
                 } else if (kind === "agent_thought_chunk") {
-                // Same ContentChunk shape as agent_message_chunk, but it's
-                // the agent's internal reasoning — do NOT append to the
-                // assistant's visible history. Stream it through for UI to
-                // optionally display.
-                const content = update.content;
-                const blocks = Array.isArray(content) ? content : content ? [content] : [];
-                for (const b of blocks) {
-                    if (b && b.type === "text" && b.text) {
-                        yield { kind: "thought", text: b.text };
-                    }
-                }
-            } else if (kind === 'session_info_update') {
-                yield* this.flavor.sessionInfoEvents(update);
-            } else if (kind === "plan") {
-                yield { kind: "plan", entries: parsePlanEntries(update.entries) };
-            } else if ((kind === "tool_call" || kind === "tool_call_update")
-                && kiroSubtaskId(update) && !isKiroDelegation(update)) {
-                // V3 child tool of a subagent: it is the subagent's activity,
-                // not a parent tool chip.
-                const subtaskId = kiroSubtaskId(update)!;
-                const pending = narration.boundary(subtaskId);
-                if (pending) yield* narrationEvents([pending]);
-                yield { kind: 'subagent_tool_activity', ...kiroChildToolActivity(subtaskId, update) };
-            } else if (kind === "tool_call" || kind === "tool_call_update") {
-                const rawInput = update.rawInput;
-                const toolTitle = this.toolTitle(update) || "";
-                const purpose = extractToolUsePurpose(rawInput);
-                const contentOutput = Array.isArray(update.content) ? update.content
-                    .flatMap((block: any) => block?.type === 'content' && block.content?.type === 'text'
-                        ? [block.content.text] : block?.type === 'diff' ? [JSON.stringify(block)] : [])
-                    .join('\n') : undefined;
-                // The chip's copy of the result, without inline images; the agent already has the original.
-                const rawOutput: any = omitInlineImages(update.rawOutput);
-                const rawOutputStr = this.standardAcp ? standardToolOutput(rawOutput, contentOutput) : (rawOutput != null
-                    ? (typeof rawOutput === "string" ? rawOutput : JSON.stringify(rawOutput))
-                    : contentOutput) || undefined;
-                const outputStr = rawOutputStr || undefined;
-                const delegation = isKiroDelegation(update);
-                const call = {
-                    toolCallId: update.toolCallId || "",
-                    title: toolTitle,
-                    status: update.status || "",
-                    // V3 delegation chips carry the explicit subagent kind so
-                    // the UI renders them as subagent cards.
-                    kind: delegation ? 'subagent' : update.kind || undefined,
-                    detail: purpose,
-                    input: rawInput ?? undefined,
-                    output: outputStr ? truncateToolOutput(outputStr) : outputStr,
-                    ...acpToolIdentity(update, {
-                        resolveName: resolveToolName,
-                        calledAs: toolCallNames.get(update.toolCallId),
-                        mcpName: this.flavor.tools?.mcpName,
-                    }),
-                };
-                yield kind === "tool_call" ? toolCalls.call(call) : toolCalls.update(call);
-                if (delegation) {
-                    const entry = kiroV3DelegationEntry(update);
-                    if (entry) {
-                        if (entry.status === 'terminated') {
-                            const pending = narration.flush(entry.sessionId);
-                            if (pending) yield* narrationEvents([pending]);
+                    // Same ContentChunk shape as agent_message_chunk, but it's
+                    // the agent's internal reasoning — do NOT append to the
+                    // assistant's visible history. Stream it through for UI to
+                    // optionally display.
+                    const content = update.content;
+                    const blocks = Array.isArray(content) ? content : content ? [content] : [];
+                    for (const b of blocks) {
+                        if (b && b.type === "text" && b.text) {
+                            yield { kind: "thought", text: b.text };
                         }
-                        yield { kind: 'subagent_list_update', subagents: [entry] };
                     }
-                }
-            } else if (kind === "__heartbeat__") {
-                yield { kind: "heartbeat", idleMs: update.idleMs || 0 };
-            } else if (kind === "host_event") {
-                // What the host's tools reported through the slot's sink (AcpAgentRuntime.slotEventSink).
-                const event = injectedHostEvent(update);
-                if (event) yield event;
-            } else if (kind === "branch_overview") {
-                if (typeof update.overview === "string" && update.overview.trim()) {
-                    yield {
-                        kind: "host_event",
-                        type: "branch_overview",
-                        payload: { overview: update.overview.trim() },
+                } else if (kind === 'session_info_update') {
+                    yield* this.flavor.sessionInfoEvents(update);
+                } else if (kind === "plan") {
+                    if (!this.isQuickAnswerTurn()) yield { kind: "plan", entries: parsePlanEntries(update.entries) };
+                } else if ((kind === "tool_call" || kind === "tool_call_update")
+                    && kiroSubtaskId(update) && !isKiroDelegation(update)) {
+                    // V3 child tool of a subagent: it is the subagent's activity,
+                    // not a parent tool chip.
+                    const subtaskId = kiroSubtaskId(update)!;
+                    const pending = narration.boundary(subtaskId);
+                    if (pending) yield* narrationEvents([pending]);
+                    yield { kind: 'subagent_tool_activity', ...kiroChildToolActivity(subtaskId, update) };
+                } else if (kind === "tool_call" || kind === "tool_call_update") {
+                    const rawInput = update.rawInput;
+                    const toolTitle = this.toolTitle(update) || "";
+                    const purpose = extractToolUsePurpose(rawInput);
+                    const contentOutput = Array.isArray(update.content) ? update.content
+                        .flatMap((block: any) => block?.type === 'content' && block.content?.type === 'text'
+                            ? [block.content.text] : block?.type === 'diff' ? [JSON.stringify(block)] : [])
+                        .join('\n') : undefined;
+                    // The chip's copy of the result, without inline images; the agent already has the original.
+                    const rawOutput: any = omitInlineImages(update.rawOutput);
+                    const rawOutputStr = this.standardAcp ? standardToolOutput(rawOutput, contentOutput) : (rawOutput != null
+                        ? (typeof rawOutput === "string" ? rawOutput : JSON.stringify(rawOutput))
+                        : contentOutput) || undefined;
+                    const outputStr = rawOutputStr || undefined;
+                    const delegation = isKiroDelegation(update);
+                    const call = {
+                        toolCallId: update.toolCallId || "",
+                        title: toolTitle,
+                        status: update.status || "",
+                        // V3 delegation chips carry the explicit subagent kind so
+                        // the UI renders them as subagent cards.
+                        kind: delegation ? 'subagent' : update.kind || undefined,
+                        detail: purpose,
+                        input: rawInput ?? undefined,
+                        output: outputStr ? truncateToolOutput(outputStr) : outputStr,
+                        ...acpToolIdentity(update, {
+                            resolveName: resolveToolName,
+                            calledAs: toolCallNames.get(update.toolCallId),
+                            mcpName: this.flavor.tools?.mcpName,
+                        }),
                     };
-                }
-            } else if (kind === "follow_ups") {
-                const followUps = Array.isArray(update.followUps)
-                    ? update.followUps.map((f: unknown) => String(f).trim()).filter(Boolean).slice(0, 3)
-                    : [];
-                if (followUps.length > 0) {
-                    yield { kind: "host_event" as const, type: "follow_ups", payload: { followUps } };
-                }
-            } else if (kind === "permission_resolved") {
-                this.pendingChatPermissions.delete(update.requestId);
-                this.permissionToolCalls.delete(update.requestId);
-                yield { kind: "permission_resolved" as const, requestId: update.requestId };
-            } else if (kind === 'run_host_permission') {
-                const host = this.hostPermissions.get(update.requestId);
-                if (host) yield host.event;
-            } else if (kind === "permission_request") {
-                if (signal.aborted || this.runtime.host.profile.isRestricted(this.toolProfile)) {
-                    this.runtime.cancelPermission(this.nativeSessionId, update.requestId);
-                    if (typeof update.toolCall?.toolCallId === 'string') changesByCall.set(update.toolCall.toolCallId, null);
-                    continue;
-                }
+                    yield kind === "tool_call" ? toolCalls.call(call) : toolCalls.update(call);
+                    if (delegation) {
+                        const entry = kiroV3DelegationEntry(update);
+                        if (entry) {
+                            if (entry.status === 'terminated') {
+                                const pending = narration.flush(entry.sessionId);
+                                if (pending) yield* narrationEvents([pending]);
+                            }
+                            yield { kind: 'subagent_list_update', subagents: [entry] };
+                        }
+                    }
+                } else if (kind === "__heartbeat__") {
+                    yield { kind: "heartbeat", idleMs: update.idleMs || 0 };
+                } else if (kind === "host_event") {
+                    // What the host's tools reported through the slot's sink (AcpAgentRuntime.slotEventSink).
+                    const event = injectedHostEvent(update);
+                    if (event) yield event;
+                } else if (kind === "branch_overview") {
+                    if (typeof update.overview === "string" && update.overview.trim()) {
+                        yield {
+                            kind: "host_event",
+                            type: "branch_overview",
+                            payload: { overview: update.overview.trim() },
+                        };
+                    }
+                } else if (kind === "follow_ups") {
+                    const followUps = Array.isArray(update.followUps)
+                        ? update.followUps.map((f: unknown) => String(f).trim()).filter(Boolean).slice(0, 3)
+                        : [];
+                    if (followUps.length > 0) {
+                        yield { kind: "host_event" as const, type: "follow_ups", payload: { followUps } };
+                    }
+                } else if (kind === "permission_resolved") {
+                    this.pendingChatPermissions.delete(update.requestId);
+                    this.permissionToolCalls.delete(update.requestId);
+                    if (!quick) yield { kind: "permission_resolved" as const, requestId: update.requestId };
+                } else if (kind === 'run_host_permission') {
+                    const host = this.hostPermissions.get(update.requestId);
+                    if (host) yield host.event;
+                } else if (kind === "permission_request") {
+                    if (quick) {
+                        const reject = (update.options ?? []).find((option: any) => option.kind === 'reject_once');
+                        if (reject) this.runtime.respondToPermission(this.nativeSessionId, update.requestId, reject.optionId);
+                        else this.runtime.cancelPermission(this.nativeSessionId, update.requestId);
+                        continue;
+                    }
+                    if (signal.aborted || this.runtime.host.profile.isRestricted(this.toolProfile)) {
+                        this.runtime.cancelPermission(this.nativeSessionId, update.requestId);
+                        if (typeof update.toolCall?.toolCallId === 'string') changesByCall.set(update.toolCall.toolCallId, null);
+                        continue;
+                    }
                 // Incoming permission request from kiro-cli — headless owners
                 // route through the Run permission broker; interactive owners
                 // forward to SSE for the frontend approval dialog.
@@ -1335,8 +1351,7 @@ export class AcpAgentSession implements AgentSession {
             } else if (kind === "compaction_start") {
                 yield { kind: "compaction_start" as const, detail: "compact" };
             } else if (kind === "compaction_end") {
-                yield {
-                    kind: "compaction_end" as const,
+                yield { kind: "compaction_end" as const,
                     detail: typeof update.summary === "string" ? update.summary : "compact",
                 };
             } else if (kind === "clear_status") {
@@ -1391,24 +1406,26 @@ export class AcpAgentSession implements AgentSession {
                 const code = providerBoundaryErrorCode(update) ?? providerBoundaryErrorCode(error);
                 yield { kind: 'runtime_error', error, ...(code ? { code } : {}) };
             } else if (kind === "user_input_request") {
-                yield {
+                if (quick) {
+                    this.runtime.skipUserInput(update.requestId);
+                } else yield {
                     kind: "user_input_request" as const,
                     requestId: update.requestId,
                     questions: Array.isArray(update.questions) ? update.questions : [],
                 };
             } else if (kind === "user_input_resolved") {
-                yield {
+                if (!this.isQuickAnswerTurn()) yield {
                     kind: "user_input_resolved" as const,
                     requestId: update.requestId,
                     answers: Array.isArray(update.answers) ? update.answers : [],
                 };
-                } else if (kind === "turn_end") {
-                    yield* flush();
-                    yield { kind: "turn_end", stopReason: update.stopReason };
-                    break;
-                } else if (!IGNORED_SESSION_UPDATES.has(kind)) {
-                    reportUnknownNativeEvent(this.runtimeId, String(kind ?? '<missing>'), update, this.runtime.host.observability);
-                }
+            } else if (kind === "turn_end") {
+                yield* flush();
+                yield { kind: "turn_end", stopReason: update.stopReason };
+                break;
+            } else if (!IGNORED_SESSION_UPDATES.has(kind)) {
+                reportUnknownNativeEvent(this.runtimeId, String(kind ?? '<missing>'), update, this.runtime.host.observability);
+            }
             }
         } catch (err) {
             yield* flush();
@@ -1545,6 +1562,7 @@ export class AcpAgentSession implements AgentSession {
     private readonly hostPermissions = new Map<number, { event: PermissionRequestEvent; resolve: (allowed: boolean) => void }>();
 
     async askRunHostPermission(tool: string, input: Record<string, unknown>, signal?: AbortSignal): Promise<boolean> {
+        if (this.isQuickAnswerTurn()) return false;
         const turn = this.activeTurn;
         if (!turn || turn.signal.aborted || signal?.aborted) return false;
         const lifetime = signal ? AbortSignal.any([turn.signal, signal]) : turn.signal;

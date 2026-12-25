@@ -43,6 +43,8 @@ export function codexTurnStartParams(turn: {
   serviceTier?: string;
   modeId: string | null;
   modelId: string | null;
+  /** Per-turn reasoning summary; the default keeps Codex's detailed summaries. */
+  summary?: Extract<v2.ReasoningSummary, 'none' | 'detailed'>;
   /** An Agent Run's outputSchema: the turn's final message is that JSON (strictOutputSchema). */
   outputSchema?: Record<string, unknown>;
 }): Record<string, unknown> {
@@ -60,7 +62,7 @@ export function codexTurnStartParams(turn: {
       ? { collaborationMode: buildCodexCollaborationMode(turn.modeId, turn.modelId, turn.effort) }
       : {}),
     ...(turn.outputSchema ? { outputSchema: strictOutputSchema(turn.outputSchema) } : {}),
-    summary: 'detailed',
+    summary: turn.summary ?? 'detailed',
   };
 }
 

@@ -435,6 +435,7 @@ export interface ChatStreamPayloads {
     nodeId: string;
     userText: string;
     selfInitiated?: boolean;
+    quickAnswer?: true;
     startedAt?: number;
     /** Present when the turn carries a visible user message with metadata (e.g. a cross-thread message). */
     userMetadata?: DurableMessageMetadata;
@@ -821,6 +822,7 @@ const parsers = {
       nodeId: stringOrEmpty(data.nodeId),
       userText: stringOrEmpty(data.userText),
       ...(data.selfInitiated ? { selfInitiated: true } : {}),
+      ...(data.quickAnswer === true ? { quickAnswer: true as const } : {}),
       startedAt: optionalFiniteNumber(data.startedAt),
       ...(data.userMetadata && typeof data.userMetadata === 'object' && !Array.isArray(data.userMetadata)
         ? { userMetadata: data.userMetadata as DurableMessageMetadata } : {}),

@@ -39,6 +39,7 @@ interface RunChatStreamOptions {
   // the reducer's assistant blocks.
   assistantTextBufs: Ref<Record<string, string>>;
   cancelFns: Ref<Record<string, () => void>>;
+  quickAnswer?: boolean;
   displayText?: string;
   rejectedDraft?: import('./chatTypes').ComposerDraft;
   onRejected?: () => void;
@@ -88,6 +89,7 @@ export function runChatStream({
   dispatch,
   cancelFns,
   displayText,
+  quickAnswer,
   rejectedDraft,
   onRejected,
   enableKiroSidecarTitle,
@@ -454,6 +456,7 @@ export function runChatStream({
   // streamMessage builds its request synchronously: it reads the captured context here.
   const cancelTransport = withMetaAgentTurnContext(nodeId, metaAgentContext, () => streamMessage(nodeId, prompt, handlers, {
     displayText,
+    ...(quickAnswer ? { quickAnswer } : {}),
     enableKiroSidecarTitle,
     userMetadata,
     ...(skill ? { skill } : {}),

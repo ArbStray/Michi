@@ -60,24 +60,25 @@ export async function runTurn(hub: RunCore, chatId: string, log: TurnLog, sessio
         return;
       }
     }
-    const pageContext = hub.pageManifestBuilder({
+    const quick = log.quickAnswer === true;
+    const pageContext = quick ? undefined : hub.pageManifestBuilder({
       workspaceId: log.snapshot.workspaceId,
       nodeId: log.nodeId,
       ownerUserId: log.ownerUserId,
       now: Date.now(),
       turnId: log.turnId,
     });
-    const bot = prepareBotTurnContext(log, hub.botServices);
-    const memory = prepareMemory(hub.memoryInjector, session, log);
-    const instructions = prepareInstructions(hub.instructionsInjector, session, log);
-    const delegation = prepareDelegation(hub.delegationInjector, session, log);
+    const bot = quick ? undefined : prepareBotTurnContext(log, hub.botServices);
+    const memory = quick ? undefined : prepareMemory(hub.memoryInjector, session, log);
+    const instructions = quick ? undefined : prepareInstructions(hub.instructionsInjector, session, log);
+    const delegation = quick ? undefined : prepareDelegation(hub.delegationInjector, session, log);
     const instructionsText = instructionsContext(instructions, delegation, bot);
-    const uploaded = log.snapshot.userMessage?.metadata?.attachments;
+    const uploaded = quick ? undefined : log.snapshot.userMessage?.metadata?.attachments;
     const input = uploaded?.length && isAssistantNode(log.nodeId)
       ? prepareAssistantAttachments(log.wireText, uploaded, assistantCwd())
       : { text: log.wireText, attachments: uploaded };
     await pumpTurnEvents(hub, chatId, log, session.send(input.text, {
-      attachments: input.attachments,
+      attachments: quick ? undefined : input.attachments,
       assistantMessageId: log.assistantId,
       userMessageId: log.snapshot.userMessage?.id,
       ...(instructionsText ? { instructionsContext: instructionsText } : {}),
@@ -85,9 +86,10 @@ export async function runTurn(hub: RunCore, chatId: string, log: TurnLog, sessio
       ...(pageContext ? { pageContext } : {}),
       turnId: log.turnId,
       ...(log.humanOrigin ? { humanOrigin: true } : {}),
-      ...(log.skill ? { skill: log.skill } : {}),
-      ...(log.titleSource ? { titleSource: log.titleSource } : {}),
-    }), session, injectedContexts(memory, instructions, delegation, bot));
+      ...(log.quickAnswer ? { quickAnswer: true as const, permissionMode: 'yolo' as const } : {}),
+      ...(!quick && log.skill ? { skill: log.skill } : {}),
+      ...(!quick && log.titleSource ? { titleSource: log.titleSource } : {}),
+    }), session, quick ? [] : injectedContexts(memory, instructions, delegation, bot));
   } catch (err) {
     await failTurn(hub, chatId, log, err);
   } finally {
@@ -151,12 +153,16 @@ async function pumpTurnEvents(
   for await (const ev of events) {
     if (log.status !== 'active' || hub.turns.get(chatId) !== log) break;
     if (log.finalization) { await log.finalization; break; }
-    if (reportsBranchOverview(ev)) branchOverviewPublished = true;
-    observeTurnTrust({ nodeId: log.nodeId, turnId: log.turnId }, session?.runtimeId, ev);
+    if (log.quickAnswer && ev.kind !== 'chunk' && ev.kind !== 'runtime_error' && ev.kind !== 'turn_end') {
+      if (ev.kind === 'compaction_start' || ev.kind === 'compaction_end') hub.forgetInjectedMemory(session!);
+      continue;
+    }
+    if (!log.quickAnswer && reportsBranchOverview(ev)) branchOverviewPublished = true;
+    if (!log.quickAnswer) observeTurnTrust({ nodeId: log.nodeId, turnId: log.turnId }, session?.runtimeId, ev);
     if (ev.kind === "runtime_error") throw runtimeEventError(ev);
     if (session && (ev.kind === 'compaction_start' || ev.kind === 'compaction_end')) hub.forgetInjectedMemory(session);
     if (ev.kind === "turn_end") {
-      if (!branchOverviewPublished) {
+      if (!log.quickAnswer && !branchOverviewPublished) {
         branchOverviewPublished = publishBranchOverview(hub, chatId, log);
       }
       await finishRuntimeTurn(hub, chatId, log, injected, ev);
@@ -171,7 +177,7 @@ async function pumpTurnEvents(
   }
   if (log.finalization) await log.finalization;
   if (log.status === 'active' && hub.turns.get(chatId) === log) {
-    if (!branchOverviewPublished) publishBranchOverview(hub, chatId, log);
+    if (!log.quickAnswer && !branchOverviewPublished) publishBranchOverview(hub, chatId, log);
     await finishRuntimeTurn(hub, chatId, log, injected);
   }
 }
@@ -226,7 +232,7 @@ export function prepareModelTurn(hub: Pick<ChatHubCore, 'prepareModelTurn' | 'tu
       () => hub.turns.get(chatId) === log && log.status === 'active' && !hub.cancelledTurnIds.has(log.turnId));
     if (hub.turns.get(chatId) === log && log.status === 'active') {
       hub.activeSessions.set(chatId, prepared.session);
-      if (prepared.warning) append(hub, chatId, log, { event: CHAT_STREAM_EVENTS.warning, data: prepared.warning });
+      if (prepared.warning && !log.quickAnswer) append(hub, chatId, log, { event: CHAT_STREAM_EVENTS.warning, data: prepared.warning });
     }
     return prepared.session;
   })();

@@ -90,6 +90,7 @@ export interface ClaudeSessionCore {
   agentRunCatalogRefresh: boolean;
   nativeCapabilities: ReadonlySet<string>;
   turnAbort: AbortController | null;
+  isQuickAnswerTurn?: () => boolean;
   turnPermissionMode: ChatPermissionMode | undefined;
   settleInterrupt: (() => void) | null;
   heldTurnEnd: boolean;

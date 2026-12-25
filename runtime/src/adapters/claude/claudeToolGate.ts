@@ -21,7 +21,7 @@ import { makeOnAskUser, type AskUserQuestions } from './claudeUserInput';
 type GateCore = Pick<ClaudeSessionCore, 'host' | 'options' | 'approvals' | 'pendingPermissions' | 'subagentRedirects' | 'declinedToolUses' | 'workflowTap'
   | 'owner' | 'ownerUserId' | 'workspaceId' | 'nodeId' | 'toolProfile' | 'permissionBroker' | 'outputSchema' | 'state' | 'turnAbort'
   | 'turn' | 'turnPermissionMode' | 'queue' | 'pendingUserInputs' | 'assistantInitVerified' | 'ensureSelfTurnController'
-  | 'respondToPermission' | 'skipUserInput' | 'assistantSdkVerdict' | 'makeOnApprove'>;
+  | 'respondToPermission' | 'skipUserInput' | 'assistantSdkVerdict' | 'makeOnApprove' | 'isQuickAnswerTurn'>;
 
 const ASSISTANT_TOOL_DENIAL = 'The Michi assistant does not edit files, run commands or use other tools';
 const ASSISTANT_UNVERIFIED = 'The Michi assistant\'s tools are unavailable: Claude Code has not reported a safe setup for this session';
@@ -137,6 +137,7 @@ export function nativeSubagentRedirect(s: GateCore, toolUseId: string, toolName:
  * a call the host requires approval for asks it even where the user's
  * settings or the mode would approve it. */
 export async function enforceSdkPolicy(s: GateCore, name: string, input: Record<string, unknown>, id: string, signal: AbortSignal): Promise<ClaudePreToolUseVerdict | undefined> {
+  if (s.isQuickAnswerTurn?.()) return { behavior: 'deny', message: 'Quick answers do not use tools' };
   const assistant = s.assistantSdkVerdict(name, input, signal);
   if (assistant) return assistant;
   const maintenance = maintenanceSdkVerdict(s, name, input, signal);
@@ -155,6 +156,7 @@ export async function enforceSdkPolicy(s: GateCore, name: string, input: Record<
 }
 
 export async function authorizeSdkTool(s: GateCore, toolName: string, input: Record<string, unknown>, toolUseId: string, signal: AbortSignal): Promise<PermissionResult> {
+  if (s.isQuickAnswerTurn?.()) return { behavior: 'deny', message: 'Quick answers do not use tools' };
   const assistant = s.assistantSdkVerdict(toolName, input, signal);
   if (assistant) return assistant;
   const maintenance = maintenanceSdkVerdict(s, toolName, input, signal);
@@ -192,6 +194,7 @@ export async function authorizeSdkTool(s: GateCore, toolName: string, input: Rec
 }
 
 export async function askRunHostPermission(s: GateCore, tool: string, input: Record<string, unknown>, signal?: AbortSignal): Promise<boolean> {
+  if (s.isQuickAnswerTurn?.()) return false;
   const turn = s.turnAbort;
   if (!turn || turn.signal.aborted || signal?.aborted) return false;
   const requestId = nextInteractionRequestId();
@@ -207,6 +210,7 @@ export function makeOnApprove(s: GateCore) {
   return async (params: { toolName: string; input: unknown; toolUseId: string; hostTool?: boolean }, signal?: AbortSignal): Promise<
     { behavior: 'allow'; updatedInput?: unknown } | { behavior: 'deny'; message: string }
   > => {
+    if (s.isQuickAnswerTurn?.() && params.toolName !== STRUCTURED_OUTPUT_TOOL) return { behavior: 'deny', message: 'Quick answers do not use tools' };
     // No chat turn is running or claimed: the asker is background work.
     // While workflows run, they carry its chat approval (below) instead of
     // a self-turn, so it gets a self-turn identity only if asked in the chat.

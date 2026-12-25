@@ -2383,8 +2383,14 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
           // Desired agent for a brand-new thread (Home composer pre-selection).
           // Applied server-side after the fresh session is created, before this
           // first prompt streams. Ignored on resume (node already has a chatId).
-          permissionMode: meta?.permissionMode ?? n.permissionMode,
-          approveForMe: meta?.permissionMode ? meta.approveForMe === true : n.permissionApproveForMe === true,
+          // A one-shot editor Ask AI starts unattended so its first answer is
+          // not held by an approval card. This applies only while creating a
+          // session; ordinary chats keep their own permission choice.
+          permissionMode: meta?.permissionMode
+            ?? (!n.chatId && meta?.quickAnswer ? 'yolo' : n.permissionMode),
+          approveForMe: meta?.permissionMode
+            ? meta.approveForMe === true
+            : !(meta?.quickAnswer && !n.chatId) && n.permissionApproveForMe === true,
           crewMemoryMode: meta?.crewMemoryMode,
           // A temporary chat's first session is created as one; a retry
           // after a failed first send asks again (the node keeps its mark).
@@ -2609,6 +2615,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
         assistantTextBufs,
         cancelFns,
         displayText,
+        quickAnswer: meta?.quickAnswer,
         rejectedDraft: meta?.rejectedDraft ?? { value: meta?.displayText ?? text, mentions: [] },
         onRejected: meta?.onRejected,
         enableKiroSidecarTitle: prefsRef.current.enableKiroSidecarTitles,
@@ -2717,7 +2724,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       const branch = branchFrom(parentNodeId);
       const nodeId = newNodeId(branch.projectId);
       registerBranches(branch, [nodeId], opts);
-      void startStream(nodeId, firstMessage, undefined, meta);
+      void startStream(nodeId, firstMessage, undefined, opts?.quickAnswer ? { ...meta, quickAnswer: true } : meta);
       return nodeId;
     },
     [branchFrom, newNodeId, registerBranches, startStream],

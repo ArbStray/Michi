@@ -129,6 +129,7 @@ export function maybeGenerateTitle(
   args: StartTurnArgs,
   log: TurnLog,
 ): void {
+  if (log.quickAnswer) return;
   const runtime = getRuntime(args.session.runtimeId);
   if (runtime && descriptorOf(runtime).topology.hostTitleRequiresOptIn === true && args.enableKiroSidecarTitle !== true) return;
   const generator = hub.titleGenerator;

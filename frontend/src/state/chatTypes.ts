@@ -148,6 +148,8 @@ export interface UserSendMeta {
   agentRunWake?: AgentRunWakeSource;
   redoes?: import('michi-shared').RedoneMessageSource;
   /** Quoted passage for this turn. Rendered as a chip in the bubble. */
+  /** One-shot editor answer: no tools, thinking, or approval prompts. Never persisted as a default. */
+  quickAnswer?: boolean;
   quotedText?: string;
   /** Where quotedText came from (ChatMessage.quoteSource), for a retry's framing. */
   quoteSource?: import('../lib/quoteSource').AnyQuoteSource;
@@ -205,6 +207,8 @@ export interface CreateChildChatOptions {
   anchorMessageId?: string;
   /** Defaults to true. Background branches may opt out of taking focus. */
   focus?: boolean;
+  /** The first turn answers inline without tools, thinking, or approval prompts. */
+  quickAnswer?: boolean;
   /** Agent selection applied before the child's first turn starts. */
   modeId?: string;
   primaryAgent?: { backendConnectionId: string; definitionId: string };

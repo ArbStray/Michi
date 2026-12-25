@@ -321,7 +321,7 @@ function compactedOrCleared(nodeId: string, session: AgentSession | undefined): 
  * The fields of a user message's metadata only the backend writes (DESIGN-v2
  * §8.1(e); `skill`, which skill a message ran); a client's copy is dropped.
  */
-const SERVER_OWNED_USER_METADATA = ['companionTurn', 'companionSend', 'companionPost', 'skill'] as const;
+const SERVER_OWNED_USER_METADATA = ['companionTurn', 'companionSend', 'companionPost', 'skill', 'quickAnswer'] as const;
 
 function clientUserMetadata(raw: unknown): Record<string, unknown> | undefined {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
@@ -1499,6 +1499,9 @@ export function setupMichiRoutes(chatManager: ChatManager) {
             return res.status(400).json({ error: 'enableKiroSidecarTitle must be a boolean' });
         }
         const enableKiroSidecarTitle = enableKiroSidecarTitleRaw === true;
+        if (req.body?.quickAnswer !== undefined && req.body.quickAnswer !== true) {
+            return res.status(400).json({ error: 'quickAnswer must be true when present' });
+        }
         // What the route decides about the message (companionTurn, the skill it ran) is the backend's to write.
         let userMetadata: Record<string, unknown> | undefined = clientUserMetadata(req.body?.userMetadata);
         const skillRequested = req.body?.skill !== undefined;
@@ -1632,6 +1635,7 @@ export function setupMichiRoutes(chatManager: ChatManager) {
                 turnId,
                 ownerUserId: req.user?.id ?? null,
                 humanOrigin: true,
+                ...(req.body?.quickAnswer === true ? { quickAnswer: true as const } : {}),
                 ...(skill ? { skill } : {}),
             });
         } catch (err) {

@@ -110,13 +110,21 @@ function assertNever(value: never): never {
 export function dispatchChatStreamEvent(
   streamEvent: ChatStreamEvent,
   handlers: StreamHandlers,
+  quickTurnIds: ReadonlySet<string> = new Set(),
 ): void {
   // Sampled ahead of the replay gate: a re-delivered frame only yields a
   // larger sample than its first delivery, so it cannot lower the estimate.
   recordBackendObservation(streamEvent.data.assistantId, streamEvent.data.observedAt);
   if (handlers.onEnvelope?.(streamEvent.data) === false) return;
+  // The envelope gate still advances cursors and captures turn_start. Only
+  // this turn loses process UI from its presentation; the backend records it.
+  if (streamEvent.data.turnId && quickTurnIds.has(streamEvent.data.turnId)
+    && streamEvent.event !== CHAT_STREAM_EVENTS.chunk
+    && streamEvent.event !== CHAT_STREAM_EVENTS.error
+    && streamEvent.event !== CHAT_STREAM_EVENTS.done) return;
   switch (streamEvent.event) {
     case CHAT_STREAM_EVENTS.turnStart:
+      if (streamEvent.data.quickAnswer && streamEvent.data.turnId) quickTurnIds.add(streamEvent.data.turnId);
       handlers.onTurnStart?.(streamEvent.data);
       return;
     case CHAT_STREAM_EVENTS.chunk:
@@ -247,6 +255,7 @@ export function dispatchChatStreamEvent(
       return;
     case CHAT_STREAM_EVENTS.done: {
       const { stopReason, assistantId, turnId, completedAt } = streamEvent.data;
+      if (turnId) quickTurnIds.delete(turnId);
       const persisted = typeof streamEvent.data.persisted === 'boolean' ? streamEvent.data.persisted : undefined;
       const completion = doneCompletionFacts(streamEvent.data);
       // Only a backend that keeps completion facts adds the last argument.
@@ -255,6 +264,7 @@ export function dispatchChatStreamEvent(
       return;
     }
     case CHAT_STREAM_EVENTS.error:
+      if (streamEvent.data.turnId) quickTurnIds.delete(streamEvent.data.turnId);
       if (handlers.onErrorPayload) handlers.onErrorPayload(streamEvent.data);
       else handlers.onError?.(streamEvent.data.message, streamEvent.data.assistantId, streamEvent.data.turnId, streamEvent.data.code);
       return;

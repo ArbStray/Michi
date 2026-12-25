@@ -80,6 +80,8 @@ export interface StartTurnArgs {
   text: string;
   displayText?: string;
   enableKiroSidecarTitle?: boolean;
+  /** Server-trusted one-shot request; no tools, requests or metadata. */
+  quickAnswer?: true;
   userMetadata?: DurableMessageMetadata;
   session: AgentSession;
   turnId?: string;
